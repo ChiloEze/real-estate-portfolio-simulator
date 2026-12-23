@@ -9,6 +9,10 @@ rooms, repeat, then grow a rental portfolio. It answers two questions:
 
 Built with AI-assisted development (Claude). The modeling choices, assumptions and testing are explained below.
 
+## Watch the tour
+
+[▶ 80-second video walkthrough](https://github.com/ChiloEze/real-estate-portfolio-simulator/raw/main/docs/tour.mp4): the strategy dashboard, a live listing search, the search builder and the flip calculator.
+
 ## Interactive tools
 
 Open these in a browser; nothing to install.
