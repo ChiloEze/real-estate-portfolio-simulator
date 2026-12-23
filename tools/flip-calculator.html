@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flip calculator with an equity partner</title>
+<style>
+:root{--bg:#fff;--ink:#1a1a1a;--sub:#666;--muted:#878787;--tile:#f3f3f2;--line:rgba(11,11,11,.1);--accent:#257de0;--bar:#c2c2c2;--grid:#e7e7e7}
+@media (prefers-color-scheme:dark){:root{--bg:#191919;--ink:#efefef;--sub:#9c9c9c;--tile:#262626;--line:rgba(255,255,255,.1);--accent:#338ced;--bar:#474747;--grid:#303030}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:640px;margin:0 auto;padding:20px 16px 40px}
+h1{font-size:22px;font-weight:500;margin:0 0 4px}
+.lead{color:var(--sub);font-size:14px;margin:0 0 20px}
+.row{display:flex;align-items:center;gap:12px;margin:0 0 14px}
+.row label{font-size:14px;color:var(--sub);width:104px;flex:none}
+.row input{flex:1;accent-color:var(--accent)}
+.row output{font-size:15px;font-weight:500;min-width:70px;text-align:right}
+.g{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:20px 0}
+.m{background:var(--tile);border-radius:8px;padding:12px}
+.m p{margin:0;font-size:12px;color:var(--sub)}
+.m b{display:block;font-size:20px;font-weight:500;margin-top:2px;font-variant-numeric:tabular-nums}
+.neg{color:#dc3c3d}
+.chart{position:relative;height:240px}
+.note{font-size:12px;color:var(--muted);margin-top:12px}
+button{font:inherit;font-size:13px;background:transparent;color:var(--ink);border:.5px solid var(--line);border-radius:8px;padding:6px 12px;cursor:pointer;margin-top:4px}
+</style>
+</head>
+<body>
+<main>
+<h1>Flip calculator with an equity partner</h1>
+<p class="lead">Partner brings the cash, a hard-money loan covers the rest of the price and the repairs. Profit splits after the partner gets their cash back.</p>
+
+<div class="row"><label for="bp">Buy price</label><input type="range" id="bp" min="200" max="450" step="5" value="349"><output id="bpo"></output></div>
+<div class="row"><label for="d">Down payment</label><input type="range" id="d" min="10" max="30" step="1" value="15"><output id="do"></output></div>
+<div class="row"><label for="rp">Repairs</label><input type="range" id="rp" min="50" max="250" step="5" value="150"><output id="rpo"></output></div>
+<div class="row"><label for="s">Sale price</label><input type="range" id="s" min="500" max="900" step="5" value="700"><output id="so"></output></div>
+<div class="row"><label for="x">Months</label><input type="range" id="x" min="4" max="18" step="1" value="9"><output id="xo"></output></div>
+<div class="row"><label for="a">Partner share</label><input type="range" id="a" min="30" max="70" step="5" value="50"><output id="ao"></output></div>
+<button id="reset" type="button">Reset to the example</button>
+
+<div class="g">
+<div class="m"><p>Partner invests</p><b id="c"></b></div>
+<div class="m"><p>Total profit</p><b id="pi"></b></div>
+<div class="m"><p>Partner gets back</p><b id="pg"></b></div>
+<div class="m"><p>You get</p><b id="yg"></b></div>
+<div class="m"><p>Partner ROI</p><b id="roi"></b></div>
+<div class="m"><p>Break-even sale</p><b id="be"></b></div>
+<div class="m"><p>Loan</p><b id="ln"></b></div>
+<div class="m"><p>Monthly payment</p><b id="mp"></b></div>
+</div>
+
+<div class="chart"><canvas id="ch" role="img" aria-label="Total profit at sale prices from 550 to 850 thousand dollars for the current settings">Total profit by sale price.</canvas></div>
+<p class="note">Assumes 3% buyer closing costs, 2 loan points, 11% interest-only on the full loan from day one, $800/mo for taxes, insurance and utilities, and 8% selling costs (agent plus Maryland transfer taxes). Your settings are remembered in this browser.</p>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+<script>
+const sc=0.08,r=0.11,H=800,KEY='flipCalc.v1';
+const ids=['bp','d','rp','s','x','a'];
+const defaults={bp:349,d:15,rp:150,s:700,x:9,a:50};
+const $=i=>document.getElementById(i);
+const f=v=>(v<0?'-':'')+'$'+Math.round(Math.abs(v)).toLocaleString();
+const k=v=>(v<0?'-':'')+'$'+Math.round(Math.abs(v)/1000)+'k';
+function calc(P,dn,R,S,X){const L=(1-dn)*P+R,I=r/12*L*X,C=dn*P+0.03*P+0.02*L+I+H*X,cost=P+0.03*P+0.02*L+I+H*X+R;return{L,C,pay:r/12*L,Pi:S*(1-sc)-cost,be:cost/(1-sc)};}
+try{const saved=JSON.parse(localStorage.getItem(KEY)||'null');if(saved)ids.forEach(i=>{if(saved[i]!=null)$(i).value=saved[i];});}catch(e){}
+const css=getComputedStyle(document.documentElement);
+const col=n=>css.getPropertyValue(n).trim();
+const prices=[];for(let p=550;p<=850;p+=25)prices.push(p);
+const ch=new Chart($('ch'),{type:'bar',data:{labels:prices.map(p=>'$'+p+'k'),datasets:[{data:[],backgroundColor:[],borderRadius:4,maxBarThickness:24}]},
+options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>'Total profit '+f(c.raw)}}},
+scales:{x:{ticks:{color:col('--sub'),autoSkip:false,maxRotation:45,font:{size:11}},grid:{display:false}},y:{ticks:{color:col('--sub'),callback:v=>k(v),font:{size:11}},grid:{color:col('--grid')}}}}});
+function set(id,txt,neg){const el=$(id);el.textContent=txt;el.classList.toggle('neg',!!neg);}
+function u(){
+const P=+$('bp').value*1000,dn=+$('d').value/100,R=+$('rp').value*1000,S=+$('s').value*1000,X=+$('x').value,a=+$('a').value/100;
+const o=calc(P,dn,R,S,X);
+$('bpo').textContent='$'+$('bp').value+'k';$('do').textContent=Math.round(dn*100)+'%';$('rpo').textContent='$'+$('rp').value+'k';
+$('so').textContent='$'+$('s').value+'k';$('xo').textContent=X+' mo';$('ao').textContent=Math.round(a*100)+'%';
+set('c',f(o.C));set('pi',f(o.Pi),o.Pi<0);
+const partnerProfit=o.Pi>0?a*o.Pi:o.Pi;const youProfit=o.Pi>0?(1-a)*o.Pi:0;
+set('pg',f(o.C+partnerProfit),o.Pi<0);set('yg',f(youProfit));
+set('roi',Math.round(partnerProfit/o.C*100)+'%',o.Pi<0);set('be',f(o.be));set('ln',f(o.L));set('mp',f(o.pay)+'/mo');
+ch.data.datasets[0].data=prices.map(p=>Math.round(calc(P,dn,R,p*1000,X).Pi));
+ch.data.datasets[0].backgroundColor=prices.map(p=>Math.abs(p*1000-S)<12500?col('--accent'):col('--bar'));ch.update();
+try{const v={};ids.forEach(i=>v[i]=+$(i).value);localStorage.setItem(KEY,JSON.stringify(v));}catch(e){}
+}
+ids.forEach(i=>$(i).addEventListener('input',u));
+$('reset').addEventListener('click',()=>{ids.forEach(i=>$(i).value=defaults[i]);u();});
+u();
+</script>
+</body>
+</html>

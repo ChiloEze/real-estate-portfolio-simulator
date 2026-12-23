@@ -1,0 +1,22 @@
+# Secrets and personal plan data
+.env
+houses.json
+actual_costs.csv
+plan_table*.csv
+plan_table*.md
+
+# RentCast data and lookups (not for republishing)
+cache/
+found_*.csv
+found_*.txt
+rent_fit.json
+rent_fits.json
+geocode_cache.json
+lookup_cache.json
+rentcast_usage.json
+rates_cache.json
+
+# Backups and Python build files
+*_before_*.py
+__pycache__/
+*.pyc

@@ -1,0 +1,6 @@
+{
+  "_note": "Most unrelated tenants allowed in a house the owner doesn't live in. Keys: \"ST\" (whole state), \"ST:County\" or \"ST:City\" as RentCast spells them, e.g. \"PA:State College\". The finder scores any place not listed here with the default and flags it. Check each town's code before you buy. DC: 6 unrelated people count as one household (11-B DCMR 100.2).",
+  "default": 4,
+  "MD:Prince George's": 5,
+  "DC": 6
+}
