@@ -879,6 +879,10 @@ def prepare(listings, campus, args):
         if after and L["year_built"] < after:
             drop(f"built before {after}")
             continue
+        baths = getattr(args, "min_baths", None)
+        if baths and (L.get("baths") or 0) < baths:
+            drop(f"fewer than {baths:g} baths")
+            continue
         seen.add(k)
         kept.append(L)
     save_json(data_path("geocode_cache.json"), cache)
@@ -1524,6 +1528,7 @@ def report(listings, campus, args, csv_path, txt_path):
 # ---------------------------------------------------------------------------
 PLACES = {   # built in for search --near; any other place is looked up once on OpenStreetMap and saved
     "owings mills": {"name": "Owings Mills, MD", "lat": 39.4196, "lon": -76.7803},   # USGS GNIS populated place
+    "westminster": {"name": "Westminster, MD", "lat": 39.5754, "lon": -76.9958},     # downtown (Main St), Carroll County seat
 }
 HOME_TYPES = "Single Family,Townhouse"
 RESALE_ORDER = {"GOOD": 0, "FAIR": 1, "CHECK": 2, "WEAK": 3, "NO COMPS": 4}
@@ -1685,7 +1690,8 @@ def market_line(L):
     t = f"{L['market_days']:,} day{'' if L['market_days'] == 1 else 's'} listed"
     fp = L.get("first_price")
     if L.get("price_cuts") and fp and fp > L["price"]:
-        t += f", cut {L['price_cuts']}x from {money0(fp)} ({L['price'] / fp - 1:+.0%})"
+        cut = L["price"] / fp - 1
+        t += f", cut {L['price_cuts']}x from {money0(fp)}" + (f" ({cut:+.0%})" if cut <= -0.005 else "")
     return t
 
 
@@ -1875,8 +1881,6 @@ def run_home_search(args):
         pool.append(C)
     args.quiet_filters = True
     kept = prepare([dict(C) for C in pool], place, args)
-    if args.min_baths:
-        kept = [L for L in kept if (L.get("baths") or 0) >= args.min_baths]
     for L in kept:
         price_house(L, cfg)
         home_score(L, cfg, t, pool, args.sell_in)
@@ -1904,15 +1908,21 @@ def home_report(listings, place, args, cfg, t, pool_n, csv_path, txt_path):
           f"{args.types.replace(',', ', ')})." + (" Resale: " + ", ".join(
               f"{n} {words[g]}" for g, n in sorted(counts.items(), key=lambda x: RESALE_ORDER[x[0]])) + "."
               if listings else ""))
+    d, parts = getattr(args, "dropped", {}) or {}, []
     if args.built_after:
-        d = getattr(args, "dropped", {}) or {}
         old, unknown = d.get(f"built before {args.built_after}", 0), d.get("no year built listed", 0)
-        if old or unknown:
-            print(f"Left out {old} built before {args.built_after}" + (f" and {unknown} with no year built listed" if unknown else "")
-                  + ".")
+        if old:
+            parts.append(f"{old} built before {args.built_after}")
+        if unknown:
+            parts.append(f"{unknown} with no year built listed")
+    few = d.get(f"fewer than {args.min_baths:g} baths", 0) if args.min_baths else 0
+    if few:
+        parts.append(("then " if parts else "") + f"{few} {'more ' if parts else ''}with fewer than {args.min_baths:g} baths")
+    if parts:
+        print("Left out " + ", ".join(parts) + ".")
     if not listings:
-        print("Nothing matches. Try a bigger --radius, a higher --max-price, an earlier --built-after, or fewer "
-              "bedroom limits.")
+        print("Nothing matches. Loosen the filter that left out the most: a lower --min-baths, an earlier "
+              "--built-after, a higher --max-price, a bigger --radius, or more --types.")
     for i, L in enumerate(listings[:args.top]):
         h = L["home"]
         dist = "?" if L.get("distance") is None else f"{L['distance']:.1f} mi"
@@ -2076,7 +2086,7 @@ def main(argv=None):
     fd.set_defaults(radius=None)
     hs = sub.add_parser("search", help="a home for yourself: your own filters, no plan curve (1 request)")
     hs.add_argument("--near", default="owings mills",
-                    help="a place ('owings mills', 'Towson, MD', a saved alias, umd) or 'lat,lon'; default Owings Mills")
+                    help="a place ('owings mills', 'westminster', 'Towson, MD', a saved alias, umd) or 'lat,lon'; default Owings Mills")
     hs.add_argument("--radius", type=float, default=5.0, help="miles from the place (default 5)")
     hs.add_argument("--min-price", type=float)
     hs.add_argument("--max-price", type=float)

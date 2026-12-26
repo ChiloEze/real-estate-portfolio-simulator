@@ -109,9 +109,9 @@ input[type=range]{width:100%;accent-color:var(--acc);min-height:44px}
 
   <fieldset data-step="place" data-t="Place">
     <legend>Near where?</legend>
-    <p class="hint">A town, a neighborhood or an address. Owings Mills is built in; any other place is looked up once on OpenStreetMap and saved.</p>
+    <p class="hint">A town, a neighborhood or an address. Owings Mills and Westminster are built in; any other place is looked up once on OpenStreetMap and saved.</p>
     <div class="row"><label for="near">Place</label><input type="text" id="near" name="near" placeholder="Owings Mills, MD"></div>
-    <div class="pre" id="nearPre"><button type="button" data-near="Owings Mills, MD">Owings Mills</button><button type="button" data-near="Reisterstown, MD">Reisterstown</button><button type="button" data-near="Pikesville, MD">Pikesville</button><button type="button" data-near="Towson, MD">Towson</button></div>
+    <div class="pre" id="nearPre"><button type="button" data-near="Owings Mills, MD">Owings Mills</button><button type="button" data-near="Westminster, MD">Westminster</button><button type="button" data-near="Reisterstown, MD">Reisterstown</button><button type="button" data-near="Pikesville, MD">Pikesville</button><button type="button" data-near="Towson, MD">Towson</button></div>
   </fieldset>
 
   <fieldset data-step="year" data-t="Year &amp; method">
@@ -510,6 +510,7 @@ function placeKey(text) {     // the name listing_finder.py gives the place's sa
   const t = cleanPlace(text), low = t.toLowerCase();
   const k = low.replace(/[^a-z0-9]+/g, ' ').trim().replace(/\s+(md|maryland)$/, '');
   if (!t || k === 'owings mills') return 'owings_mills';
+  if (k === 'westminster') return 'westminster';
   const m = t.match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
   if (m) return `pt${Number(m[1]).toFixed(3)}_${Number(m[2]).toFixed(3)}`.replace(/-/g, 'm');
   return low.replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 30);
