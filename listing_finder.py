@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-listing_finder.py - find for-sale houses near a college campus and score each one with plan_model.py.
+listing_finder.py - find for-sale houses near a college campus and score each one with plan_model.py, or search
+for a home of your own anywhere (search).
 
 It only uses sources that allow automated use, or files you export yourself:
   rentcast  RentCast's listings API (free key: 50 requests a month, then about $0.20 each)
@@ -27,6 +28,16 @@ from 2028), the method picks the fit curve, and the curve sets the price cap. It
   py listing_finder.py find --year 2033 --campus region         # near colleges across the region
   add --method student|sober|family|flip to judge houses another way, --show all to see houses that don't fit,
   --repairs-pct 25 for a flip's repairs, and any search option below (--radius, --max-price, --lookup ...)
+
+A home for yourself (no plan, no curve): your own filters near any place, 1 point a search.
+  py listing_finder.py search --max-price 450000 --min-beds 3 --max-beds 4          # near Owings Mills, MD
+  py listing_finder.py search --near "Towson, MD" --radius 3 --max-price 400000 --min-baths 2
+  py listing_finder.py search --from-cache cache\\rentcast_owings_mills_2027-01-15_ab12cd.json --sort price   # free
+  Each house gets its monthly cost (--down 5 by default, --fha, --down 100 for cash), and a resale rating against
+  similar homes nearby (same type, +/-1 bedroom, similar size): GOOD = priced 5-30% under them, FAIR = within 5%,
+  WEAK = 5%+ over, CHECK = 30%+ under (likely needs work). The resale numbers use your plan's 3% a year price
+  growth, its mortgage rate and the flips' 8% selling costs. Sort with --sort resale|price|newest|size|distance.
+  Files: homes_<place>_<date>.csv and .txt (separate from found_*, so assign_house.py never picks them up).
 
 Windows PowerShell:
   $env:RENTCAST_API_KEY = "paste-your-key"          # once per PowerShell window
@@ -257,7 +268,7 @@ def lookup_campus(query, contact=None):
     if not data:
         raise LookupError(f"OpenStreetMap found nothing for '{query}'. Try a fuller name or 'lat,lon'.")
     d = data[0]
-    print("Campus location from OpenStreetMap (Nominatim), (c) OpenStreetMap contributors, ODbL.")
+    print("Location from OpenStreetMap (Nominatim), (c) OpenStreetMap contributors, ODbL.")
     return {"name": d.get("display_name", query)[:120], "lat": float(d["lat"]), "lon": float(d["lon"])}
 
 
@@ -400,13 +411,14 @@ def usage_report(state=None):
              f"This tool stops at {DEFAULT_CALL_CAP} unless you pass --max-calls.",
              "",
              "What each command costs (it asks before spending):",
-             "  rentcast (a new search) ............... 1",
+             "  rentcast or find (a new search) ....... 1",
+             "  search (a home for yourself) .......... 1",
              "  --lookup N ............................ 2 for each of the best N not looked up "
              f"in the last {LOOKUP_MAX_AGE} days",
              "  rents (refit local rents) ............. 2",
              "  rentcast --campus region .............. 1 per search area (campuses lists them), plus 2 per area",
              "                                          the first time a campus there needs rent data",
-             "  rentcast --from-cache, rents --from-cache, redfin, text, usage,",
+             "  any --from-cache rerun, redfin, text, usage,",
              "  assign_house.py, actual_cost.py, plan_model.py ... 0",
              "",
              "If this doesn't match RentCast's dashboard:  py listing_finder.py usage --set-used 43  (their number)"]
@@ -480,8 +492,11 @@ def sale_params(args, lat, lon, radius):
     params = {
         "latitude": f"{lat:.6f}", "longitude": f"{lon:.6f}", "radius": f"{radius:g}",
         "status": "Active", "limit": 500, "propertyType": "|".join(types),
-        "bedrooms": f"{args.min_beds}:{args.max_beds if args.max_beds else '*'}",
     }
+    if args.min_beds or args.max_beds:
+        params["bedrooms"] = f"{args.min_beds or 0}:{args.max_beds if args.max_beds else '*'}"
+    if getattr(args, "min_baths", None):
+        params["bathrooms"] = f"{args.min_baths:g}:*"
     if args.min_price or args.max_price:
         params["price"] = f"{int(args.min_price) if args.min_price else '*'}:{int(args.max_price) if args.max_price else '*'}"
     if args.days_old:
@@ -545,14 +560,61 @@ def from_rentcast(item):
         "lat": num(item.get("latitude")), "lon": num(item.get("longitude")),
         "days_on_market": num(item.get("daysOnMarket")), "listed": (item.get("listedDate") or "")[:10],
         "status": item.get("status") or "", "mls": item.get("mlsNumber") or "", "source": "RentCast",
-        "url": "", **where_is(item),
+        "url": "", "listing_type": item.get("listingType") or "", "lot_sqft": num(item.get("lotSize")),
+        **where_is(item), **market_time(item),
     }
+
+
+def market_time(item):
+    """How long the house has really been for sale, its first asking price and how many times it was cut, from
+    RentCast's listing history. RentCast restarts daysOnMarket at every price change; a relisting within 60 days
+    of the last one counts as the same time on the market."""
+    ev = sorted((v for v in (item.get("history") or {}).values()
+                 if isinstance(v, dict) and v.get("listedDate") and (v.get("event") or "Sale Listing") == "Sale Listing"),
+                key=lambda v: v["listedDate"])
+    out = {"market_days": None, "market_since": "", "first_price": None, "price_cuts": 0}
+    if not ev:
+        return out
+
+    def day(text):
+        try:
+            return dt.date.fromisoformat(str(text)[:10])
+        except ValueError:
+            return None
+    run = [ev[-1]]
+    for v in reversed(ev[:-1]):
+        end, nxt = day(v.get("removedDate") or v["listedDate"]), day(run[0]["listedDate"])
+        if end is None or nxt is None or (nxt - end).days > 60:
+            break
+        run.insert(0, v)
+    since = day(run[0]["listedDate"])
+    seen = day(item.get("lastSeenDate") or "") or dt.date.today()
+    prices = [num(v.get("price")) for v in run if num(v.get("price"))]
+    if num(item.get("price")) and (not prices or prices[-1] != num(item.get("price"))):
+        prices.append(num(item.get("price")))
+    out["market_since"] = since.isoformat() if since else ""
+    out["market_days"] = max(0, (seen - since).days) if since else None
+    out["first_price"] = prices[0] if prices else None
+    out["price_cuts"] = sum(1 for a, b in zip(prices, prices[1:]) if b < a)
+    return out
+
+
+# Baltimore City's north, west and east lines are straight; RentCast files many Baltimore County homes with a
+# "Baltimore" mailing address under the city (FIPS 24510), which nearly doubles their tax estimate.
+BALTIMORE_CITY_BOX = {"west": -76.7115, "east": -76.5294, "south": 39.1972, "north": 39.3722}
 
 
 def where_is(item):
     """County, state, and whether the house is in Prince George's County (None when RentCast doesn't say)."""
     state = (item.get("state") or "").strip().upper()
     sf, cf = str(item.get("stateFips") or "").strip(), str(item.get("countyFips") or "").strip()
+    lat, lon = num(item.get("latitude")), num(item.get("longitude"))
+    if sf + cf == "24510" and lat is not None and lon is not None:
+        b, tol = BALTIMORE_CITY_BOX, 0.0008
+        if lon < b["west"] - tol or lon > b["east"] + tol or lat > b["north"] + tol:
+            return {"county": "Baltimore County", "state": "MD", "in_pg": False}    # outside the city's straight lines
+        if lat < b["south"] - tol:
+            sf = cf = ""         # south of the city: Anne Arundel or Baltimore County, so the Census decides
     if not (sf and cf):          # RentCast sometimes names the wrong county without a code; the Census decides
         return {"county": "", "state": state, "in_pg": None}
     county = (item.get("county") or "").strip()
@@ -813,7 +875,7 @@ def prepare(listings, campus, args):
         seen.add(k)
         kept.append(L)
     save_json(data_path("geocode_cache.json"), cache)
-    if dropped:
+    if dropped and not getattr(args, "quiet_filters", False):
         print("Filtered out: " + ", ".join(f"{v} {k}" for k, v in sorted(dropped.items(), key=lambda x: -x[1])))
     return kept
 
@@ -1447,6 +1509,398 @@ def report(listings, campus, args, csv_path, txt_path):
 
 
 # ---------------------------------------------------------------------------
+# A home for yourself (search): a plain search with your own filters, no plan and no fit curve. Each house is
+# judged on what it costs a month and how well it should resell, with your plan's price growth, mortgage rate
+# and selling costs, and the same resale estimate the flip curve uses (nearby asking price per square foot).
+# ---------------------------------------------------------------------------
+PLACES = {   # built in for search --near; any other place is looked up once on OpenStreetMap and saved
+    "owings mills": {"name": "Owings Mills, MD", "lat": 39.4196, "lon": -76.7803},   # USGS GNIS populated place
+}
+HOME_TYPES = "Single Family,Townhouse"
+RESALE_ORDER = {"GOOD": 0, "FAIR": 1, "CHECK": 2, "WEAK": 3, "NO COMPS": 4}
+COMP_MILES, COMP_COUNT, COMP_NEED = 3.0, 8, 4     # similar homes: up to 8 nearest within 3 miles; 4 to rate a house
+GAP_SHARE = 0.5     # the resale value starts halfway between the price and similar homes (condition explains some gap)
+DISTRESSED = ("Foreclosure", "Short Sale")
+
+
+def get_place(text, contact=None):
+    """A built-in place, umd, a saved alias, 'lat,lon', or a place name looked up once on OpenStreetMap."""
+    key = re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
+    key = re.sub(r"\s+(md|maryland)$", "", key)
+    if key in PLACES:
+        return {"key": key.replace(" ", "_"), **PLACES[key]}
+    return get_campus(text, contact)
+
+
+def home_terms(cfg, args):
+    """The loan for a home you'd live in: the plan's owner-occupied terms, its rate for the purchase year."""
+    year = args.year or max(dt.date.today().year, cfg["start_year"])
+    fha = bool(args.fha)
+    down = args.down if args.down is not None else 100 * (cfg["fha_down"] if fha else cfg["conv_home_down"])
+    down = min(max(down / 100, cfg["fha_down"] if fha else 0.0), 1.0)
+    mk = PM.market(cfg, year)
+    if args.rate:
+        rate, rate_src = (args.rate / 100 if args.rate > 1 else args.rate), "yours"
+    else:
+        rate = mk["fha"] if fha else mk["home"]
+        lr = cfg.get("live_rate")
+        rate_src = (f"your plan's {year} rate, from Freddie Mac's {lr['date']} survey"
+                    if lr and isinstance(cfg["rates"], str) else f"your plan's {year} rate")
+    cash = down >= 0.999
+    kind = ("cash" if cash else f"FHA, {down:.1%} down".replace(".0%", "%") if fha
+            else f"{down:.1%} down".replace(".0%", "%") + (", conventional" if down < 0.2 else ""))
+    return {"year": year, "fha": fha and not cash, "down": down, "rate": 0.0 if cash else rate, "cash": cash,
+            "kind": kind, "rate_src": rate_src, "closing": cfg["closing_pct"]}
+
+
+def home_comps(L, pool):
+    """Median asking price per sq ft of the nearest similar homes: same type, +/-1 bedroom, 70-140% of the size,
+    within COMP_MILES. Foreclosures and short sales only count for other distressed sales."""
+    if not (L.get("sqft") and L["sqft"] > 300 and L.get("lat") is not None and L.get("lon") is not None):
+        return None
+    distressed = L.get("listing_type") in DISTRESSED
+    me, near = addr_key(L["address"]), []
+    for C in pool:
+        if addr_key(C["address"]) == me or not (C.get("sqft") and C["sqft"] > 300 and C.get("price")):
+            continue
+        if L.get("property_type") and C.get("property_type") != L["property_type"]:
+            continue
+        if L.get("beds") is not None and C.get("beds") is not None and abs(C["beds"] - L["beds"]) > 1:
+            continue
+        if not 0.7 <= C["sqft"] / L["sqft"] <= 1.4 or (not distressed and C.get("listing_type") in DISTRESSED):
+            continue
+        d = miles_between(L["lat"], L["lon"], C["lat"], C["lon"])
+        if d <= COMP_MILES:
+            near.append((d, C["price"] / C["sqft"]))
+    near.sort()
+    near = near[:COMP_COUNT]
+    if len(near) < COMP_NEED:
+        return {"n": len(near)}
+    v = sorted(x for _, x in near)
+    mid = len(v) // 2
+    return {"n": len(v), "ppsf": v[mid] if len(v) % 2 else (v[mid - 1] + v[mid]) / 2, "miles": near[-1][0]}
+
+
+def home_score(L, cfg, t, pool, sell_in):
+    """Monthly cost, cash to close, and resale: what you'd walk away with after selling, and when that first
+    covers the cash you put in. Monthly payments count as what it costs to live there."""
+    p = L["price"]
+    c = home_comps(L, pool)
+    est = c["ppsf"] * L["sqft"] if c and c.get("ppsf") else None
+    vs = p / est - 1 if est else None        # the price against similar homes: -0.10 = 10% under them
+    grade = ("NO COMPS" if vs is None else "CHECK" if vs <= -0.3 else "GOOD" if vs <= -0.05
+             else "WEAK" if vs >= 0.05 else "FAIR")
+    # resale starts halfway between the price and similar homes; a house far under them gets no credit for it,
+    # since a gap that big is usually condition
+    start = p + GAP_SHARE * (est - p) if est and grade != "CHECK" else p
+    base = p * (1 - t["down"])
+    loan = 0.0 if t["cash"] else base * (1 + cfg["fha_upfront_mip"]) if t["fha"] else base
+    pay = PM.pmt(loan, t["rate"], 12 * cfg["loan_years"])
+    mi = (0.0 if t["cash"] else base * cfg["fha_annual_mip"] / 12 if t["fha"]
+          else base * cfg["conv_pmi"] / 12 if t["down"] < 0.2 else 0.0)
+    ins = (cfg["ins_home_fixed"] if cfg["ins_home_fixed"] is not None else p * cfg["ins_home_pct"]) / 12
+    monthly = pay + mi + (L.get("tax") or 0) / 12 + ins + (L.get("hoa") or 0)
+    cash_in = p * t["down"] + p * cfg["closing_pct"] + cfg["inspection"]
+    m, g, sell = t["rate"] / 12, cfg["price_growth"], cfg["flip_sell_costs"]
+
+    def owed(n):
+        k = 12 * n
+        if loan <= 0:
+            return 0.0
+        if m == 0:
+            return max(0.0, loan - pay * k)
+        return max(0.0, loan * (1 + m) ** k - pay * ((1 + m) ** k - 1) / m)
+
+    def walk(n):
+        return start * (1 + g) ** n * (1 - sell) - owed(n)
+    even = next((n for n in range(0, 31) if walk(n) >= cash_in), None)
+    flags = []
+    if grade == "CHECK":
+        flags.append("priced 30%+ under similar homes: expect major work, or check the sq ft and the location "
+                     "(the resale numbers give it no credit for the gap)")
+    elif vs is not None and vs >= 0.3:
+        flags.append("priced 30%+ over similar homes: check what makes it different (lot, condition, location)")
+    if not L.get("sqft"):
+        flags.append("no square footage listed, so it can't be compared with similar homes")
+    elif c is not None and not c.get("ppsf"):
+        flags.append(f"only {c['n']} similar home{'' if c['n'] == 1 else 's'} nearby in this search, too few to rate "
+                     f"its resale")
+    lt = L.get("listing_type")
+    if lt == "Foreclosure":
+        flags.append("foreclosure: usually sold as-is, so get an inspection and price in repairs")
+    elif lt == "Short Sale":
+        flags.append("short sale: the seller's lender has to approve your offer, which can take months")
+    elif lt == "New Construction":
+        flags.append("new construction: compare with the builder's other homes; there's no resale history yet")
+    if L.get("hoa"):
+        flags.append(f"HOA ${L['hoa']:,.0f}/mo is in the monthly cost (a future buyer pays it too)")
+    if L.get("tax_rough"):
+        flags.append("property tax is a rough statewide estimate")
+    L["home"] = {"grade": grade, "vs": vs, "est": est, "comps": c or {"n": 0}, "start": start,
+                 "monthly": monthly, "pay": pay, "mi": mi, "ins": ins, "cash_in": cash_in, "loan": loan,
+                 "even": even, "walk": {n: walk(n) for n in sorted({sell_in, 5, 10})}, "sell_in": sell_in,
+                 "flags": flags}
+
+
+def zillow_link(address):
+    """A link that opens the address on Zillow, for the photos (opened by you; the tool never reads Zillow)."""
+    return "https://www.zillow.com/homes/" + urllib.parse.quote(re.sub(r"\s+", "-", address.strip()), safe=",-") + "_rb/"
+
+
+def about(v):
+    """A projection, so to the nearest $1,000."""
+    return money0(None if v is None else round(v, -3))
+
+
+def walk_text(v):
+    return f"walk away with about {about(v)}" if v >= 0 else f"you'd owe about {about(-v)} more than the sale brings"
+
+
+def market_line(L):
+    if L.get("market_days") is None:
+        return ""
+    t = f"{L['market_days']:,} day{'' if L['market_days'] == 1 else 's'} listed"
+    fp = L.get("first_price")
+    if L.get("price_cuts") and fp and fp > L["price"]:
+        t += f", cut {L['price_cuts']}x from {money0(fp)} ({L['price'] / fp - 1:+.0%})"
+    return t
+
+
+def facts(L):
+    bits = [f"{int(L['beds'])} bd"]
+    if L.get("baths"):
+        bits.append(f"{L['baths']:g} ba")
+    if L.get("sqft"):
+        bits.append(f"{L['sqft']:,.0f} sq ft")
+    if L.get("year_built"):
+        bits.append(f"built {int(L['year_built'])}")
+    return " ".join(bits)
+
+
+def resale_text(h):
+    c = h["comps"]
+    if h["est"] is None:
+        return "resale not rated: too few similar homes nearby"
+    if abs(h["vs"]) < 0.005:
+        return f"in line with {c['n']} similar homes nearby (${c['ppsf']:,.0f}/sq ft)"
+    return f"{abs(h['vs']):.0%} {'under' if h['vs'] < 0 else 'over'} {c['n']} similar homes nearby (${c['ppsf']:,.0f}/sq ft)"
+
+
+def even_text(n):
+    if n is None:
+        return "doesn't cover what you put in within 30 years"
+    return ("covers what you put in right away, if it's in typical shape" if n == 0
+            else f"covers what you put in after {n} yr" + ("s" if n > 1 else ""))
+
+
+def home_block(L, place, rank, t):
+    h = L["home"]
+    p = L["price"]
+    lines = [f"# {rank}. {h['grade']}" + (f" resale: {resale_text(h)}" if h["vs"] is not None else ": resale not rated"),
+             L["address"] or "(no address)",
+             f"Price: {money0(p)} | " + facts(L) + (f" | {L['property_type']}" if L.get("property_type") else "")
+             + (f" | {L['listing_type']}" if L.get("listing_type") and L["listing_type"] != "Standard" else ""),
+             (f"Price per sq ft: ${p / L['sqft']:,.0f}" if L.get("sqft") else "Price per sq ft: no sq ft listed")
+             + (f" | lot {L['lot_sqft']:,.0f} sq ft" if L.get("lot_sqft") else ""),
+             f"Distance: {L['distance']:.1f} miles from {place['name']}" if L.get("distance") is not None else "Distance: unknown",
+             f"HOA: ${L.get('hoa') or 0:,.0f}/mo",
+             (f"Property tax: ${L['tax']:,.0f}/yr ({L.get('tax_source', '')})" if L.get("tax") is not None
+              else "Property tax: not estimated"),
+             f"Monthly: about ${h['monthly']:,.0f} (loan ${h['pay']:,.0f} + mortgage insurance ${h['mi']:,.0f} + tax "
+             f"${(L.get('tax') or 0) / 12:,.0f} + insurance ${h['ins']:,.0f} + HOA ${L.get('hoa') or 0:,.0f}), {t['kind']}"
+             + ("" if t["cash"] else f" at {t['rate']:.2%}"),
+             f"Cash to close: about ${h['cash_in']:,.0f} (down payment, {t['closing']:.0%} closing costs, inspection)"]
+    if h["est"] is not None:
+        c = h["comps"]
+        lines.append(f"Similar homes: {c['n']} within {c['miles']:.1f} mi ask ${c['ppsf']:,.0f}/sq ft, about "
+                     f"{about(h['est'])} for this size")
+    else:
+        lines.append(f"Similar homes: {resale_text(h)}")
+    for n, v in h["walk"].items():
+        lines.append(f"Sell after {n} years ({t['year'] + n}): {walk_text(v)} after selling costs and paying off the loan")
+    lines.append(f"Break-even: {even_text(h['even'])} (you put in {money0(h['cash_in'])})")
+    mt = market_line(L)
+    meta = [x for x in (mt and f"On the market: {mt}" + (f" (since {L['market_since']})" if L.get("market_since") else ""),
+                        f"MLS {L['mls']}" if L.get("mls") else "", f"Source: {L['source']}") if x]
+    lines.append(" | ".join(meta))
+    lines.append(f"Photos: {zillow_link(L['address'])}")
+    for fl in h["flags"]:
+        lines.append(f"# ! {fl}")
+    return "\n".join(lines)
+
+
+def home_sort(listings, how):
+    if how == "price":
+        key = lambda L: L["price"]  # noqa: E731
+    elif how == "newest":
+        key = lambda L: (L.get("market_days") is None, L.get("market_days") or 0)  # noqa: E731
+    elif how == "size":
+        key = lambda L: -(L.get("sqft") or 0)  # noqa: E731
+    elif how == "distance":
+        key = lambda L: (L.get("distance") is None, L.get("distance") or 0)  # noqa: E731
+    else:   # resale: GOOD first, the biggest discount first, then price
+        key = lambda L: (RESALE_ORDER[L["home"]["grade"]], L["home"]["vs"] if L["home"]["vs"] is not None else 0,  # noqa: E731
+                         L["price"])
+    listings.sort(key=key)
+    return listings
+
+
+def write_homes(listings, place, args, cfg, t):
+    base = args.out or data_path(f"homes_{place['key']}_{stamp()}")
+    for k in range(2, 50):  # a file open in Excel can't be overwritten: save under the next free name
+        try:
+            for ext in (".csv", ".txt"):
+                if os.path.exists(base + ext):
+                    open(base + ext, "a").close()
+            break
+        except PermissionError:
+            print(f"  ! {os.path.basename(base)}.csv is open in another program; saving as a new file instead.")
+            base = re.sub(r"_\d+$", "", base) + f"_{k}" if k > 2 else base + "_2"
+    csv_path, txt_path = base + ".csv", base + ".txt"
+    n = args.sell_in
+    cols = ["resale", "address", "price", "beds", "baths", "sqft", "price_per_sqft", "year_built", "lot_sqft",
+            "property_type", "listing_type", "hoa", "tax", "tax_source", "distance_mi", "monthly_cost", "cash_to_close",
+            "similar_homes", "similar_price_per_sqft", "value_from_similar", "vs_similar_pct", f"walk_away_{n}y",
+            "walk_away_10y" if n != 10 else "walk_away_5y", "break_even_years", "days_listed", "listed_since",
+            "first_price", "price_cuts", "photos", "mls", "city", "county", "state", "latitude", "longitude"]
+    other = 10 if n != 10 else 5
+    r0 = lambda v: "" if v is None or v == "" else round(v)  # noqa: E731
+    with open(csv_path, "w", newline="", encoding="utf-8-sig") as fh:  # BOM so Excel opens it cleanly
+        w = csv.writer(fh)
+        w.writerow(cols)
+        for L in listings:
+            h, c = L["home"], L["home"]["comps"]
+            w.writerow([h["grade"], L["address"], round(L["price"]), int(L["beds"]), L.get("baths") or "",
+                        r0(L.get("sqft")), r0(L["price"] / L["sqft"]) if L.get("sqft") else "",
+                        int(L["year_built"]) if L.get("year_built") else "", r0(L.get("lot_sqft")),
+                        L.get("property_type", ""), L.get("listing_type", ""), L.get("hoa") or 0, r0(L.get("tax")),
+                        L.get("tax_source", ""), "" if L.get("distance") is None else round(L["distance"], 2),
+                        round(h["monthly"]), round(h["cash_in"]), c.get("n", 0), r0(c.get("ppsf")), r0(h["est"]),
+                        "" if h["vs"] is None else round(100 * h["vs"], 1), round(h["walk"][n]),
+                        round(h["walk"][other]), "" if h["even"] is None else h["even"],
+                        "" if L.get("market_days") is None else L["market_days"], L.get("market_since", ""),
+                        r0(L.get("first_price")), L.get("price_cuts") or 0, zillow_link(L["address"]),
+                        L.get("mls", ""), L.get("city", ""), L.get("county", ""), L.get("state", ""),
+                        L.get("lat") or "", L.get("lon") or ""])
+    header = [f"# Homes within {args.radius:g} miles of {place['name']}, {stamp()}",
+              f"# Filters: {bed_range(args)}" + (f", from {money0(args.min_price)}" if args.min_price else "")
+              + (f", up to {money0(args.max_price)}" if args.max_price else "") + f", types {args.types}",
+              f"# Paying: {t['kind']}" + ("" if t["cash"] else f" at {t['rate']:.2%} ({t['rate_src']})")
+              + f"; closing costs {cfg['closing_pct']:.0%}; insurance {cfg['ins_home_pct']:.2%} of the price a year",
+              f"# Resale: value starts halfway between the price and similar homes' asking price per sq ft, grows "
+              f"{cfg['price_growth']:.0%} a year (your plan) and sells with {cfg['flip_sell_costs']:.0%} costs (your "
+              f"plan's flips). Similar homes are asking prices, not sales: get sold comps from an agent before you offer.",
+              ""]
+    blocks = [home_block(L, place, i + 1, t) for i, L in enumerate(listings)]
+    with open(txt_path, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(header) + "\n" + "\n---\n".join(blocks) + "\n")
+    return csv_path, txt_path
+
+
+def bed_range(args):
+    lo, hi = args.min_beds or 0, args.max_beds
+    if hi and lo == hi:
+        return f"{lo} bd"
+    if hi:
+        return f"{lo}-{hi} bd" if lo else f"up to {hi} bd"
+    return f"{lo}+ bd" if lo else "any bedrooms"
+
+
+def run_home_search(args):
+    """search: houses near a place with your own filters, judged for living there and reselling later."""
+    if not PM:
+        sys.exit("search needs plan_model.py next to this script (for the mortgage rate and your plan's growth).")
+    overrides = {}
+    for item in args.set:
+        k, _, v = item.partition("=")
+        try:
+            overrides[k] = json.loads(v)
+        except ValueError:
+            overrides[k] = v
+    cfg = PM.load_cfg(args.config, args.rates, overrides)
+    for line in PM.prepare(cfg, HERE, live=not args.no_live):
+        if line.startswith("Mortgage rate"):
+            print(line)
+    t = home_terms(cfg, args)
+    place = get_place(args.near, args.contact)
+    if args.from_cache:
+        saved = load_json(args.from_cache, [])
+        raw = saved.get("items", []) if isinstance(saved, dict) else saved
+        print(f"Using saved search {args.from_cache} ({len(raw)} listings, no request made)")
+    else:
+        # one request, fetched a little wider than your filters so each house has similar homes to compare with
+        wide = argparse.Namespace(**vars(args))
+        wide.min_price = args.min_price * 0.7 if args.min_price else None
+        wide.max_price = args.max_price * 1.3 if args.max_price else None
+        wide.min_beds = max(0, (args.min_beds or 0) - 1)
+        wide.max_beds = args.max_beds + 1 if args.max_beds else None
+        wide.min_baths = None
+        if not confirm_spend(args, 1, [f"1 for the search: {args.radius:g} mi around {place['name']} (fetched a little "
+                                       f"wider than your filters, so each house has similar homes to compare with)"]):
+            return
+        raw = rentcast_search(wide, place)
+    pool, seen = [], set()
+    for it in raw:
+        C = from_rentcast(it)
+        k = addr_key(C["address"])
+        if (k in seen or C.get("price") is None or C.get("lat") is None or C.get("lon") is None
+                or (C.get("status") and C["status"].lower() not in ("active", "for sale", "coming soon", "active under contract"))):
+            continue
+        seen.add(k)
+        pool.append(C)
+    args.quiet_filters = True
+    kept = prepare([dict(C) for C in pool], place, args)
+    if args.min_baths:
+        kept = [L for L in kept if (L.get("baths") or 0) >= args.min_baths]
+    for L in kept:
+        price_house(L, cfg)
+        home_score(L, cfg, t, pool, args.sell_in)
+    home_sort(kept, args.sort)
+    csv_path, txt_path = write_homes(kept, place, args, cfg, t)
+    home_report(kept, place, args, cfg, t, len(pool), csv_path, txt_path)
+
+
+def home_report(listings, place, args, cfg, t, pool_n, csv_path, txt_path):
+    counts = {}
+    for L in listings:
+        counts[L["home"]["grade"]] = counts.get(L["home"]["grade"], 0) + 1
+    filt = bed_range(args) + (f", {args.min_baths:g}+ ba" if args.min_baths else "") + (
+        f", {money0(args.min_price)} to {money0(args.max_price)}" if args.min_price and args.max_price
+        else f", up to {money0(args.max_price)}" if args.max_price else f", from {money0(args.min_price)}" if args.min_price
+        else ", any price")
+    print(f"\nPaying: {t['kind']}" + ("" if t["cash"] else f" at {t['rate']:.2%} ({t['rate_src']})")
+          + f"; tax at the local rate; insurance {cfg['ins_home_pct']:.2%} of the price a year.")
+    print(f"Resale: compared with similar homes nearby (same type, +/-1 bedroom, 70-140% of the size, within "
+          f"{COMP_MILES:g} mi), growing {cfg['price_growth']:.0%} a year and selling with {cfg['flip_sell_costs']:.0%} costs, as your plan does. "
+          f"GOOD = priced 5-30% under them, FAIR = within 5%, WEAK = 5%+ over, CHECK = 30%+ under (likely needs work).")
+    words = {"GOOD": "good", "FAIR": "fair", "CHECK": "far under (check why)", "WEAK": "weak", "NO COMPS": "not rated"}
+    print(f"\n{len(listings)} homes within {args.radius:g} mi of {place['name']} ({filt}, "
+          f"{args.types.replace(',', ', ')})." + (" Resale: " + ", ".join(
+              f"{n} {words[g]}" for g, n in sorted(counts.items(), key=lambda x: RESALE_ORDER[x[0]])) + "."
+              if listings else ""))
+    if not listings:
+        print("Nothing matches. Try a bigger --radius, a higher --max-price, or fewer bedroom limits.")
+    for i, L in enumerate(listings[:args.top]):
+        h = L["home"]
+        dist = "?" if L.get("distance") is None else f"{L['distance']:.1f} mi"
+        print(f"{i + 1:>2}. {h['grade']:<8} {money0(L['price']):>9}  {facts(L):<36} {dist:>6}  {L['address']}")
+        ppsf = f"${L['price'] / L['sqft']:,.0f}/sq ft, " if L.get("sqft") else ""
+        print(f"    {ppsf}{resale_text(h)} | about ${h['monthly']:,.0f}/mo | "
+              f"${h['cash_in']:,.0f} to close")
+        mt = market_line(L)
+        print(f"    sell after {h['sell_in']} yrs: {walk_text(h['walk'][h['sell_in']])} | "
+              f"{even_text(h['even'])}" + (f" | {mt}" if mt else ""))
+        print(f"    photos: {zillow_link(L['address'])}")
+        for fl in h["flags"]:
+            print(f"    ! {fl}")
+    if len(listings) > args.top:
+        print(f"... {len(listings) - args.top} more in the files.")
+    print(f"\nSaved: {csv_path}\n       {txt_path}")
+    if not args.from_cache:
+        print("To re-sort or change the filters for free, add --from-cache with the file saved above (cache\\rentcast_...).")
+
+
+# ---------------------------------------------------------------------------
 # Command line
 # ---------------------------------------------------------------------------
 def add_search_args(p):
@@ -1586,6 +2040,33 @@ def main(argv=None):
     fd.add_argument("--no-rent-fit", action="store_true", help="don't refresh the local rent fit")
     add_region_args(fd)
     fd.set_defaults(radius=None)
+    hs = sub.add_parser("search", help="a home for yourself: your own filters, no plan curve (1 request)")
+    hs.add_argument("--near", default="owings mills",
+                    help="a place ('owings mills', 'Towson, MD', a saved alias, umd) or 'lat,lon'; default Owings Mills")
+    hs.add_argument("--radius", type=float, default=5.0, help="miles from the place (default 5)")
+    hs.add_argument("--min-price", type=float)
+    hs.add_argument("--max-price", type=float)
+    hs.add_argument("--min-beds", type=int, default=0)
+    hs.add_argument("--max-beds", type=int)
+    hs.add_argument("--min-baths", type=float)
+    hs.add_argument("--types", default=HOME_TYPES, help="comma list: Single Family,Townhouse,Condo,Multi-Family")
+    hs.add_argument("--days-old", type=int, help="only listings at most this many days old")
+    hs.add_argument("--down", type=float, help="down payment, percent of the price (default 5; 100 = cash)")
+    hs.add_argument("--fha", action="store_true", help="an FHA loan: 3.5%% down, mortgage insurance for the loan's life")
+    hs.add_argument("--rate", type=float, help="mortgage rate in percent (default: your plan's rate for the year)")
+    hs.add_argument("--year", type=int, help="the year you'd buy, for the plan's rate (default: this year, 2027 at the earliest)")
+    hs.add_argument("--sell-in", type=int, default=5, help="years until you might sell, for the resale numbers")
+    hs.add_argument("--sort", choices=["resale", "price", "newest", "size", "distance"], default="resale")
+    hs.add_argument("--top", type=int, default=15, help="how many to print")
+    hs.add_argument("--out", help="output path without extension")
+    hs.add_argument("--from-cache", help="reuse a saved search (cache\\rentcast_*.json or cache\\region_*.json): free")
+    hs.add_argument("--no-geocode", action="store_true", help="don't look up towns for houses missing a county")
+    hs.add_argument("--contact", help="your email, sent to OpenStreetMap when looking up a new place")
+    hs.add_argument("--config")
+    hs.add_argument("--rates", choices=["falling", "flat", "rising", "old"])
+    hs.add_argument("--set", action="append", default=[], metavar="KEY=VALUE")
+    hs.add_argument("--no-live", action="store_true", help="don't look up this week's mortgage rate")
+    add_rentcast_args(hs)
     rn = sub.add_parser("rents", help="fit local rent per room from RentCast rental listings (2 requests)")
     rn.add_argument("--campus", default="umd")
     rn.add_argument("--radius", type=float, default=3.0)
@@ -1639,6 +2120,9 @@ def main(argv=None):
         print(f"Saved '{alias}': {c['name']} at {c['lat']:.5f}, {c['lon']:.5f}. Use --campus {alias}")
         return
     try:
+        if args.cmd == "search":
+            run_home_search(args)
+            return
         if args.cmd == "rents":
             campus = get_campus(args.campus, args.contact)
             if args.from_cache:

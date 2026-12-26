@@ -20,7 +20,7 @@ Open these in a browser; nothing to install.
 | Tool | What it does |
 |---|---|
 | [Most cash flow by method, 2027-2060](https://chiloeze.github.io/real-estate-portfolio-simulator/tools/cash-flow-by-method.html) | The strategy search: cash flow, net worth and fit curves for each method, the best combined plan, and its year-by-year actions |
-| [House search builder](https://chiloeze.github.io/real-estate-portfolio-simulator/tools/house-search-builder.html) | Pick a year of the plan and how to judge houses; it writes the `listing_finder.py` commands |
+| [House search builder](https://chiloeze.github.io/real-estate-portfolio-simulator/tools/house-search-builder.html) | Pick a year of the plan and how to judge houses, or run a plain home search; it writes the `listing_finder.py` commands |
 | [Flip calculator with an equity partner](https://chiloeze.github.io/real-estate-portfolio-simulator/tools/flip-calculator.html) | Partner's cash, hard-money loan, profit split and break-even sale price for one flip |
 
 ![Cash flow by method](docs/cash-flow-dashboard.png)
@@ -65,6 +65,7 @@ py plan_model.py plan                      # the plan, year by year
 py plan_model.py ratio                     # fit curve for each year
 $env:RENTCAST_API_KEY = Read-Host "Key"    # free key from rentcast.io
 py listing_finder.py find --year 2029      # listings that fit that year's curve
+py listing_finder.py search --near "Towson, MD" --max-price 400000 --min-beds 3   # any home: monthly cost + resale rating
 ```
 
 ## Limits

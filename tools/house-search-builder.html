@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>House search builder</title>
-<meta name="claude:search" content="A step-by-step questionnaire that writes command lines for a house-search tool. You pick a year of your real estate plan and how to judge houses (rooms to students, a sober living home, a family rental or a flip), then where to search, price and bedroom limits and how many listings to inspect closely, and it builds PowerShell commands to copy and paste. Looks like a short survey card beside a dark panel of ready-to-paste commands, like a command or CLI flag generator.">
+<meta name="claude:search" content="A step-by-step questionnaire that writes command lines for a house-search tool. You pick a year of your real estate plan and how to judge houses (rooms to students, a sober living home, a family rental or a flip), or a plain search for a home of your own near a place such as Owings Mills with a monthly cost and a resale rating, then where to search, price and bedroom limits and how many listings to inspect closely, and it builds PowerShell commands to copy and paste. Looks like a short survey card beside a dark panel of ready-to-paste commands, like a command or CLI flag generator.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700&family=Red+Hat+Text:wght@400;500;700&display=swap">
 <style>
@@ -31,7 +31,7 @@ header p{margin:10px 0 0;max-width:62ch;color:#cdd6ef}
 </style>
 <header class="band"><div class="wrap">
   <h1>House search builder</h1>
-  <p>Pick a year of your plan and how to judge houses, then answer a few questions. It writes the commands; paste them into PowerShell in your Real_estate_tools folder, one line at a time.</p>
+  <p>Search for houses that fit a year of your plan, or for a home of your own. Answer a few questions and it writes the commands; paste them into PowerShell in your Real_estate_tools folder, one line at a time.</p>
 </div></header>
 
 <style>
@@ -96,6 +96,7 @@ input[type=range]{width:100%;accent-color:var(--acc);min-height:44px}
     <div class="opts">
       <label class="opt"><input type="radio" name="mode" value="umd"><span><b>Find houses near UMD that fit my plan</b><small>One search around College Park, judged by a year of your plan.</small></span></label>
       <label class="opt"><input type="radio" name="mode" value="region"><span><b>Find houses across the region that fit my plan</b><small>Near colleges in Maryland and its neighbors, within 200 miles of Baltimore County.</small></span></label>
+      <label class="opt"><input type="radio" name="mode" value="home"><span><b>Find a home for myself</b><small>A plain search near Owings Mills or anywhere: your price and bedrooms, each house with its monthly cost and a resale rating. Not judged by the plan.</small></span></label>
       <label class="opt"><input type="radio" name="mode" value="closer"><span><b>Look closer at my last search</b><small>No new search: real tax and rent for the top houses.</small></span></label>
       <label class="opt"><input type="radio" name="mode" value="rents"><span><b>Refresh local rents near UMD</b><small>About once a month, so student and family scores use this month's rents.</small></span></label>
       <label class="opt"><input type="radio" name="mode" value="points"><span><b>Check or set my points</b><small>Match the tool's count to RentCast's dashboard. Free.</small></span></label>
@@ -104,6 +105,13 @@ input[type=range]{width:100%;accent-color:var(--acc);min-height:44px}
       <label>Which search?</label>
       <div class="seg" data-name="closerOf"><button type="button" data-v="umd">Near UMD</button><button type="button" data-v="region">Region</button></div>
     </div>
+  </fieldset>
+
+  <fieldset data-step="place" data-t="Place">
+    <legend>Near where?</legend>
+    <p class="hint">A town, a neighborhood or an address. Owings Mills is built in; any other place is looked up once on OpenStreetMap and saved.</p>
+    <div class="row"><label for="near">Place</label><input type="text" id="near" name="near" placeholder="Owings Mills, MD"></div>
+    <div class="pre" id="nearPre"><button type="button" data-near="Owings Mills, MD">Owings Mills</button><button type="button" data-near="Reisterstown, MD">Reisterstown</button><button type="button" data-near="Pikesville, MD">Pikesville</button><button type="button" data-near="Towson, MD">Towson</button></div>
   </fieldset>
 
   <fieldset data-step="year" data-t="Year &amp; method">
@@ -183,7 +191,7 @@ input[type=range]{width:100%;accent-color:var(--acc);min-height:44px}
   <fieldset data-step="price" data-t="Price">
     <legend>What's your price range?</legend>
     <p class="hint" id="priceHint"></p>
-    <div class="opts">
+    <div class="opts" id="pmOpts">
       <label class="opt"><input type="radio" name="priceMode" value="curve"><span><b id="pmCurveB">Let the curve set it</b><small id="pmCurveS"></small></span></label>
       <label class="opt"><input type="radio" name="priceMode" value="own"><span><b>Set my own cap</b><small>Lower it to skip houses you can't afford yet.</small></span></label>
     </div>
@@ -199,20 +207,22 @@ input[type=range]{width:100%;accent-color:var(--acc);min-height:44px}
     <p class="hint" id="bedsHint"></p>
     <div class="grid2">
       <div class="row"><label for="minBeds">At least</label>
-        <select id="minBeds" name="minBeds"><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option></select></div>
+        <select id="minBeds" name="minBeds"></select></div>
       <div class="row"><label for="maxBeds">At most</label>
-        <select id="maxBeds" name="maxBeds"><option value="">Any</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>10</option></select></div>
+        <select id="maxBeds" name="maxBeds"><option value="">Any</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>10</option></select></div>
     </div>
+    <div class="row" id="bathsRow"><label for="minBaths">Bathrooms, at least</label>
+      <select id="minBaths" name="minBaths"><option value="">Any</option><option>1</option><option>1.5</option><option>2</option><option>2.5</option><option>3</option></select></div>
   </fieldset>
 
   <fieldset data-step="types" data-t="Home types">
     <legend>Which kinds of homes?</legend>
     <p class="hint">Pick one or more.</p>
     <div class="grid2">
-      <label class="opt"><input type="checkbox" name="types" value="Single Family"><span><b>Single family</b><small>The plan's default</small></span></label>
-      <label class="opt"><input type="checkbox" name="types" value="Townhouse"><span><b>Townhouse</b><small>Check HOA rental rules</small></span></label>
+      <label class="opt"><input type="checkbox" name="types" value="Single Family"><span><b>Single family</b><small id="tS-sf">The plan's default</small></span></label>
+      <label class="opt"><input type="checkbox" name="types" value="Townhouse"><span><b>Townhouse</b><small id="tS-th">Check HOA rental rules</small></span></label>
       <label class="opt"><input type="checkbox" name="types" value="Multi-Family"><span><b>Multi-family</b><small>2 to 4 units</small></span></label>
-      <label class="opt"><input type="checkbox" name="types" value="Condo"><span><b>Condo</b><small>FHA only in approved buildings</small></span></label>
+      <label class="opt"><input type="checkbox" name="types" value="Condo"><span><b>Condo</b><small id="tS-co">FHA only in approved buildings</small></span></label>
     </div>
     <p class="warn" id="typeWarn" hidden>Pick at least one kind of home.</p>
   </fieldset>
@@ -221,6 +231,15 @@ input[type=range]{width:100%;accent-color:var(--acc);min-height:44px}
     <legend>How long have they been listed?</legend>
     <p class="hint">Houses on the market longer leave more room to negotiate, so "any" usually finds the best deals.</p>
     <div class="seg" data-name="daysOld"><button type="button" data-v="">Any</button><button type="button" data-v="30">Last 30 days</button><button type="button" data-v="60">Last 60 days</button><button type="button" data-v="90">Last 90 days</button><button type="button" data-v="180">Last 180 days</button></div>
+  </fieldset>
+
+  <fieldset data-step="pay" data-t="Paying">
+    <legend>How would you pay?</legend>
+    <p class="hint">Sets each house's monthly cost, the cash to close and what you'd walk away with if you sell. The resale rating itself doesn't change.</p>
+    <div class="seg" data-name="down"><button type="button" data-v="fha">FHA, 3.5% down</button><button type="button" data-v="5">5% down</button><button type="button" data-v="10">10% down</button><button type="button" data-v="20">20% down</button><button type="button" data-v="100">Cash</button></div>
+    <div class="row"><label for="rate">Mortgage rate in percent (optional)</label><input type="number" id="rate" name="rate" min="1" max="15" step="0.01" inputmode="decimal" placeholder="your plan's rate"></div>
+    <div class="row"><label>You might sell after</label>
+      <div class="seg" data-name="sellIn"><button type="button" data-v="3">3 years</button><button type="button" data-v="5">5 years</button><button type="button" data-v="7">7 years</button><button type="button" data-v="10">10 years</button></div></div>
   </fieldset>
 
   <fieldset data-step="closer" data-t="Closer look">
@@ -241,8 +260,10 @@ input[type=range]{width:100%;accent-color:var(--acc);min-height:44px}
     <label class="check" id="showAllRow"><input type="checkbox" name="showAll"> Show every house, not just the ones that fit</label>
     <div class="grid2">
       <div class="row"><label for="top">Houses to show</label><input type="number" id="top" name="top" min="1" max="100" inputmode="numeric"></div>
-      <div class="row"><label for="rates">Mortgage rates ahead</label>
+      <div class="row" id="ratesRow"><label for="rates">Mortgage rates ahead</label>
         <select id="rates" name="rates"><option value="falling">Easing (forecast)</option><option value="flat">Staying where they are</option><option value="rising">Rising</option></select></div>
+      <div class="row" id="sortRow"><label for="sort">Sort by</label>
+        <select id="sort" name="sort"><option value="resale">Resale rating</option><option value="price">Price, lowest first</option><option value="newest">Newest listings first</option><option value="size">Size, biggest first</option><option value="distance">Distance</option></select></div>
       <div class="row" id="rentRow"><label for="rent">Rent per room to assume (optional)</label><input type="number" id="rent" name="rent" min="300" step="10" inputmode="numeric" placeholder="market estimate"></div>
       <div class="row"><label for="maxCalls">Monthly point limit (optional)</label><input type="number" id="maxCalls" name="maxCalls" min="1" step="10" inputmode="numeric" placeholder="100"></div>
     </div>
@@ -308,7 +329,13 @@ const D = {mode:'umd', closerOf:'umd', year:2027, method:'', repairs:20, states:
   within:200, minStudents:'5000', only:'', residential:false, radS:3, radO:8, radR:3, priceMode:'curve', maxPrice:'',
   minPrice:'', minBeds:'', maxBeds:'', types:['Single Family'], daysOld:'', lookup:3, when:'after', top:15,
   rates:'falling', rent:'', showAll:false, maxCalls:'', yes:false, used:'', resetDay:'', keySet:false, assign:true,
-  number:'', offer:''};
+  number:'', offer:'', near:'Owings Mills, MD', radH:5, h_maxPrice:'', h_minPrice:'', h_minBeds:'', h_maxBeds:'',
+  minBaths:'', h_types:['Single Family', 'Townhouse'], h_daysOld:'', down:'5', rate:'', sellIn:'5', sort:'resale',
+  h_top:15};
+// a home search keeps its own price, bedrooms, types, listing age and count, so it never changes the plan searches
+const HK = ['maxPrice', 'minPrice', 'minBeds', 'maxBeds', 'types', 'daysOld', 'top'];
+const HOME_TYPES = 'Single Family,Townhouse';
+const HOME_PRESETS = [250000, 300000, 350000, 400000, 450000, 500000];
 const ML = {student:'rooms to students', sober:'a sober living home', family:'the whole house to a family', flip:'a flip'};
 const UNIT = {student:'room rent', sober:'bed rent', family:'rent'};
 const PRESETS = {student:[250000,300000,350000,400000], sober:[300000,350000,400000,500000,600000],
@@ -333,19 +360,21 @@ const planM = () => row().m;
 const meth = () => s.method || planM();
 const flipYear = () => row().flip;
 const search = () => !['rents', 'points'].includes(s.mode);
+const home = () => s.mode === 'home';
+const key = n => home() && HK.includes(n) ? 'h_' + n : n;
 const region = () => s.mode === 'region' || (s.mode === 'closer' && s.closerOf === 'region');
 const bedsDefault = () => ['student', 'sober'].includes(meth()) ? 5 : 3;
-const radKey = () => region() ? 'radR' : (s.mode === 'rents' || meth() === 'student') ? 'radS' : 'radO';
-const radDefault = key => key === 'radO' ? 8 : 3;
+const radKey = () => home() ? 'radH' : region() ? 'radR' : (s.mode === 'rents' || meth() === 'student') ? 'radS' : 'radO';
+const radDefault = k => k === 'radO' ? 8 : k === 'radH' ? 5 : 3;
 const lookN = () => meth() === 'flip' ? 0 : Math.round(Number(s.lookup) || 0);
 const applies = {
-  goal: () => true, year: () => search(),
+  goal: () => true, place: () => home(), year: () => search() && !home(),
   states: () => s.mode === 'region', reach: () => s.mode === 'region', colleges: () => s.mode === 'region',
   radius: () => s.mode !== 'points' && !(s.mode === 'closer' && s.closerOf === 'region'),
   price: () => search(), beds: () => search(), types: () => search(),
-  age: () => s.mode === 'umd' || s.mode === 'region',
-  closer: () => search() && meth() !== 'flip', extras: () => s.mode !== 'points',
-  plan: () => search() && meth() !== 'flip',
+  age: () => s.mode === 'umd' || s.mode === 'region' || home(), pay: () => home(),
+  closer: () => search() && !home() && meth() !== 'flip', extras: () => s.mode !== 'points',
+  plan: () => search() && !home() && meth() !== 'flip',
   points: () => s.mode === 'points', done: () => true
 };
 const live = () => steps.filter(st => applies[st.dataset.step]());
@@ -356,33 +385,45 @@ function norm() {
 }
 function save() { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch (e) {} }
 
+function bedOptions() {
+  const sel = $('minBeds'), kind = home() ? 'home' : 'plan';
+  if (sel.dataset.kind === kind) return;
+  sel.innerHTML = (kind === 'home' ? '<option value="">Any</option><option>1</option>' : '') +
+    [2, 3, 4, 5, 6, 7, 8].map(n => `<option>${n}</option>`).join('');
+  sel.dataset.kind = kind;
+}
 function toForm(except) {
+  bedOptions();
   for (const el of f.elements) {
     if (!el.name || el === except) continue;
     if (el.name === 'method') { el.checked = el.value === meth(); continue; }
-    if (el.name === 'radius') { el.max = radKey() === 'radO' ? 15 : 6; el.value = s[radKey()]; continue; }
-    if (el.name === 'minBeds') { el.value = String(s.minBeds || bedsDefault()); continue; }
-    const v = s[el.name];
+    if (el.name === 'radius') { el.max = ['radO', 'radH'].includes(radKey()) ? 15 : 6; el.value = s[radKey()]; continue; }
+    if (el.name === 'minBeds') { el.value = home() ? String(s.h_minBeds || '') : String(s.minBeds || bedsDefault()); continue; }
+    const v = s[key(el.name)];
     if (el.type === 'radio') el.checked = String(v) === el.value;
     else if (el.type === 'checkbox') el.checked = Array.isArray(v) ? v.includes(el.value) : !!v;
     else el.value = v ?? '';
   }
   for (const g of document.querySelectorAll('.seg[data-name]'))
-    for (const b of g.querySelectorAll('button')) b.setAttribute('aria-pressed', String(String(s[g.dataset.name]) === b.dataset.v));
+    for (const b of g.querySelectorAll('button')) b.setAttribute('aria-pressed', String(String(s[key(g.dataset.name)]) === b.dataset.v));
 }
 
 function fromForm(el) {
   if (!el.name) return;
   if (el.name === 'method') { if (el.checked) { s.method = el.value === planM() ? '' : el.value; s.minBeds = ''; } return; }
   if (el.name === 'radius') { s[radKey()] = Number(el.value); return; }
-  if (el.name === 'minBeds') { s.minBeds = Number(el.value) === bedsDefault() ? '' : el.value; return; }
+  if (el.name === 'minBeds') {
+    if (home()) s.h_minBeds = el.value; else s.minBeds = Number(el.value) === bedsDefault() ? '' : el.value;
+    return;
+  }
   if (el.name === 'year') { setYear(Number(el.value)); return; }
+  const k = key(el.name);
   if (el.type === 'checkbox' && ['states', 'types'].includes(el.name)) {
-    s[el.name] = [...f.querySelectorAll(`input[name="${el.name}"]:checked`)].map(x => x.value);
-  } else if (el.type === 'checkbox') s[el.name] = el.checked;
-  else if (el.type === 'radio') { if (el.checked) s[el.name] = el.value; }
-  else if (el.type === 'range') s[el.name] = Number(el.value);
-  else s[el.name] = el.value;
+    s[k] = [...f.querySelectorAll(`input[name="${el.name}"]:checked`)].map(x => x.value);
+  } else if (el.type === 'checkbox') s[k] = el.checked;
+  else if (el.type === 'radio') { if (el.checked) s[k] = el.value; }
+  else if (el.type === 'range') s[k] = Number(el.value);
+  else s[k] = el.value;
 }
 function setYear(y) {
   const before = meth();
@@ -457,6 +498,48 @@ function findArgs(kind, cache) {
   if (Number(s[key]) !== radDefault(key)) a.push('--radius', mi(s[key]));
   return [...a, ...filters(cache), ...extras()];
 }
+const cleanPlace = t => String(t || '').replace(/["`$]/g, '').replace(/\s+/g, ' ').trim();
+const placeName = () => cleanPlace(s.near) || 'Owings Mills, MD';
+function placeKey(text) {     // the name listing_finder.py gives the place's saved search (cache\rentcast_<key>_...)
+  const t = cleanPlace(text), low = t.toLowerCase();
+  const k = low.replace(/[^a-z0-9]+/g, ' ').trim().replace(/\s+(md|maryland)$/, '');
+  if (!t || k === 'owings mills') return 'owings_mills';
+  const m = t.match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
+  if (m) return `pt${Number(m[1]).toFixed(3)}_${Number(m[2]).toFixed(3)}`.replace(/-/g, 'm');
+  return low.replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 30);
+}
+function homeTypes() {
+  const order = ['Single Family', 'Townhouse', 'Multi-Family', 'Condo'];
+  const t = order.filter(x => (s.h_types || []).includes(x));
+  return (t.length ? t : HOME_TYPES.split(',')).join(',');
+}
+function homeArgs(cache) {
+  const a = ['search'];
+  if (placeKey(s.near) !== 'owings_mills') a.push('--near', quote(placeName()));
+  if (Number(s.radH) !== 5) a.push('--radius', mi(s.radH));
+  if (num(s.h_maxPrice)) a.push('--max-price', Math.round(num(s.h_maxPrice)));
+  if (num(s.h_minPrice)) a.push('--min-price', Math.round(num(s.h_minPrice)));
+  if (s.h_minBeds) a.push('--min-beds', s.h_minBeds);
+  if (s.h_maxBeds) a.push('--max-beds', s.h_maxBeds);
+  if (num(s.minBaths)) a.push('--min-baths', num(s.minBaths));
+  if (homeTypes() !== HOME_TYPES) a.push('--types', quote(homeTypes()));
+  if (!cache && s.h_daysOld) a.push('--days-old', s.h_daysOld);
+  if (s.down === 'fha') a.push('--fha');
+  else if (s.down && String(s.down) !== '5') a.push('--down', s.down);
+  if (num(s.rate) && s.down !== '100') a.push('--rate', num(s.rate));
+  if (String(s.sellIn) !== '5') a.push('--sell-in', s.sellIn);
+  if (s.sort && s.sort !== 'resale') a.push('--sort', s.sort);
+  if (num(s.h_top) && Number(s.h_top) !== 15) a.push('--top', Math.round(num(s.h_top)));
+  return a;
+}
+function homeFilters() {
+  const lo = Number(s.h_minBeds) || 0, hi = Number(s.h_maxBeds) || 0;
+  const beds = hi && lo === hi ? `${lo} bedrooms` : hi ? (lo ? `${lo}-${hi} bedrooms` : `up to ${hi} bedrooms`)
+    : lo ? `${lo}+ bedrooms` : 'any bedrooms';
+  const mx = num(s.h_maxPrice), mn = num(s.h_minPrice);
+  const price = mx && mn ? `${money(mn)} to ${money(mx)}` : mx ? `up to ${money(mx)}` : mn ? `from ${money(mn)}` : 'any price';
+  return `${beds}, ${price}, within ${mi(s.radH)} miles`;
+}
 const LATEST = { umd: '(Get-ChildItem cache\\rentcast_umd_* | Sort-Object LastWriteTime | Select-Object -Last 1).FullName',
                  region: '(Get-ChildItem cache\\region_* | Sort-Object LastWriteTime | Select-Object -Last 1).FullName' };
 const py = parts => ['py', 'listing_finder.py', ...parts].join(' ');
@@ -490,6 +573,12 @@ function build() {
         ? ' Then it asks once more: 2 points per area where houses turned up and the college has no recent rent data.'
         : ' Sober homes and flips don\'t use room rents, so there\'s nothing more to pay for.') });
     if (!same && n > 0) closer('region');
+  } else if (home()) {
+    const latest = `(Get-ChildItem cache\\rentcast_${placeKey(s.near)}_* | Sort-Object LastWriteTime | Select-Object -Last 1).FullName`;
+    out.push({ t: `Search near ${placeName()}`, cost: '1 point', cmd: py([...homeArgs(false), ...spend()]),
+      note: 'Lists every house in your range, best resale first, with its monthly cost and what you\'d walk away with if you sell. Saves homes_*.csv and homes_*.txt next to the tool.' });
+    out.push({ t: 'Re-sort or refilter it later', cost: 'free', cmd: py([...homeArgs(true), '--from-cache', latest]),
+      note: 'Reuses the search above, so no point is spent. Change the price, bedrooms or --sort (price, newest, size, distance) in this line and run it again.' });
   } else if (s.mode === 'closer') {
     if (n > 0) closer(s.closerOf);
     else out.push({ t: 'Show your last search again', cost: 'free',
@@ -508,7 +597,7 @@ function build() {
     out.push({ t: 'Refresh rents near UMD', cost: '2 points', cmd: py(['rents', '--campus', 'umd', '--radius', mi(s.radS), ...spend()]),
       note: Number(s.radS) > 3 ? 'Wider than 3 miles pulls in pricier areas and makes every house look better than it is.' : 'Good for 30 days.' });
   }
-  if (search() && s.assign && m !== 'flip') {
+  if (search() && !home() && s.assign && m !== 'flip') {
     const a = ['py', 'assign_house.py'];
     if (num(s.number)) a.push('--number', Math.round(num(s.number)));
     if (num(s.offer)) a.push('--price', Math.round(num(s.offer)));
@@ -521,6 +610,7 @@ function build() {
 function points() {
   const n = lookN();
   if (s.mode === 'points') return 'This uses <b>no points</b>; it only changes the tool\'s own count.';
+  if (home()) return 'This uses <b>1 point</b> for the search; re-sorting or refiltering it afterwards is free.';
   if (s.mode === 'rents') return 'This uses <b>2 points</b>.';
   if (s.mode === 'region') return `Searching costs <b>1 point per search area</b>; the first command shows how many, for free.` + (n ? ` The closer look adds up to <b>${2 * n}</b>.` : '');
   if (s.mode === 'closer') return n ? `This uses <b>up to ${2 * n} points</b>, less for houses you've already looked up.` : 'This uses <b>no points</b>.';
@@ -528,6 +618,8 @@ function points() {
 }
 function summary() {
   if (!search()) return points();
+  if (home()) return `A plain search for a home of your own near <b>${esc(placeName())}</b>: ${esc(homeFilters())}. ` +
+    'Each house gets its monthly cost and a resale rating against similar homes nearby; your plan\'s curve isn\'t used. ' + points();
   const m = meth();
   return `Judging houses as <b>${ML[m]}</b> with your <b>${row().y}</b> curve: ${esc(curveShort(m))}. ` + points();
 }
@@ -589,24 +681,35 @@ function render() {
   $('yearWarn').textContent = warn; $('yearWarn').hidden = !warn;
   $('withinV').textContent = s.within;
   $('radiusV').textContent = mi(s[radKey()]);
-  $('radiusQ').textContent = region() || s.mode === 'rents' || m === 'student' ? 'How close to campus?' : 'How far from UMD?';
-  $('radiusHint').textContent = radiusHint();
+  const H = home();
+  $('radiusQ').textContent = H ? `How far from ${placeName()}?`
+    : region() || s.mode === 'rents' || m === 'student' ? 'How close to campus?' : 'How far from UMD?';
+  $('radiusHint').textContent = H ? 'Miles from the place. Wider finds more houses; each one is compared with similar homes within 3 miles of it.'
+    : radiusHint();
   $('lookupV').textContent = Math.round(Number(s.lookup) || 0);
   $('closerRow').hidden = s.mode !== 'closer';
   $('whenRow').hidden = s.mode === 'closer' || !(Number(s.lookup) > 0);
   $('radiusWarn').hidden = s.mode !== 'closer';
-  $('typeWarn').hidden = s.types.length > 0;
-  $('priceHint').textContent = priceHint();
+  $('typeWarn').hidden = (s[key('types')] || []).length > 0;
+  $('priceHint').textContent = H ? 'Your own range. The search also looks a little past it, so every house has similar homes to compare with.'
+    : priceHint();
+  $('pmOpts').hidden = H;
   const noCap = m === 'flip' || r.cash;
   $('pmCurveB').textContent = noCap ? 'No price cap' : 'Let the curve set it';
   $('pmCurveS').textContent = m === 'flip' ? 'Each house gets its own most-to-offer instead.'
     : r.cash ? 'Bought in cash, nearly any price can fit.'
     : `Up to about ${money(r.c[m][3])}: above that a typical 5-bedroom can't break even as ${ML[m]} in ${r.y}.`;
-  $('ownRow').hidden = s.priceMode !== 'own';
-  $('pricePre').innerHTML = PRESETS[m].map(v => `<button type="button" data-p="${v}" aria-pressed="${Number(s.maxPrice) === v && s.priceMode === 'own'}">${money(v)}</button>`).join('');
-  $('bedsHint').textContent = bedsHint();
-  $('rentRow').hidden = !(m === 'student' || m === 'family');
-  $('showAllRow').hidden = !search();
+  $('ownRow').hidden = !H && s.priceMode !== 'own';
+  $('pricePre').innerHTML = (H ? HOME_PRESETS : PRESETS[m]).map(v => `<button type="button" data-p="${v}" aria-pressed="${Number(s[key('maxPrice')]) === v && (H || s.priceMode === 'own')}">${money(v)}</button>`).join('');
+  $('bedsHint').textContent = H ? 'Leave both on Any to see every size.' : bedsHint();
+  $('bathsRow').hidden = !H;
+  $('tS-sf').textContent = H ? 'A detached house' : 'The plan\'s default';
+  $('tS-th').textContent = H ? 'Attached; often an HOA' : 'Check HOA rental rules';
+  $('tS-co').textContent = H ? 'Usually an HOA; FHA only in approved buildings' : 'FHA only in approved buildings';
+  $('rentRow').hidden = H || !(m === 'student' || m === 'family');
+  $('ratesRow').hidden = H;
+  $('sortRow').hidden = !H;
+  $('showAllRow').hidden = !search() || H;
   $('collegeHint').textContent = m === 'student' || m === 'family'
     ? 'Four-year public and nonprofit colleges. Bigger schools mean more students renting off campus.'
     : 'Four-year public and nonprofit colleges. For sober homes and flips they only mark where to look.';
@@ -647,9 +750,11 @@ f.addEventListener('change', e => changed(e.target));
 f.addEventListener('submit', e => e.preventDefault());
 document.addEventListener('click', e => {
   const seg = e.target.closest('.seg[data-name] button');
-  if (seg) { const g = seg.closest('.seg'); s[g.dataset.name] = seg.dataset.v; save(); toForm(); render(); return; }
+  if (seg) { const g = seg.closest('.seg'); s[key(g.dataset.name)] = seg.dataset.v; save(); toForm(); render(); return; }
   const p = e.target.closest('#pricePre button');
-  if (p) { s.maxPrice = Number(p.dataset.p); s.priceMode = 'own'; save(); toForm(); render(); return; }
+  if (p) { s[key('maxPrice')] = Number(p.dataset.p); if (!home()) s.priceMode = 'own'; save(); toForm(); render(); return; }
+  const nb = e.target.closest('#nearPre button');
+  if (nb) { s.near = nb.dataset.near; save(); toForm(); render(); return; }
   const yb = e.target.closest('button[data-yr]');
   if (yb) {
     const y = Number(s.year);
@@ -669,7 +774,7 @@ $('toOut').addEventListener('click', toOut);
 $('allStates').addEventListener('click', () => { s.states = ALL.slice(); save(); toForm(); render(); });
 $('mdOnly').addEventListener('click', () => { s.states = ['MD']; save(); toForm(); render(); });
 $('copyAll').addEventListener('click', e => copy(cmds.map(c => c.cmd).join('\n'), e.currentTarget));
-$('reset').addEventListener('click', () => { s = Object.assign({}, D, { states: ALL.slice(), types: ['Single Family'] }); cur = 0; save(); toForm(); render(); $('msg').textContent = 'Back to the defaults.'; });
+$('reset').addEventListener('click', () => { s = Object.assign({}, D, { states: ALL.slice(), types: ['Single Family'], h_types: HOME_TYPES.split(',') }); cur = 0; save(); toForm(); render(); $('msg').textContent = 'Back to the defaults.'; });
 
 function start(data) {
   if (data && data.s) s = Object.assign({}, D, data.s);
