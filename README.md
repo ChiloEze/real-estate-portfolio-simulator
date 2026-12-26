@@ -65,7 +65,7 @@ py plan_model.py plan                      # the plan, year by year
 py plan_model.py ratio                     # fit curve for each year
 $env:RENTCAST_API_KEY = Read-Host "Key"    # free key from rentcast.io
 py listing_finder.py find --year 2029      # listings that fit that year's curve
-py listing_finder.py search --near "Towson, MD" --max-price 400000 --min-beds 3   # any home: monthly cost + resale rating
+py listing_finder.py search --near "Towson, MD" --max-price 400000 --min-beds 3 --built-after 1990   # any home: monthly cost + resale rating
 ```
 
 ## Limits

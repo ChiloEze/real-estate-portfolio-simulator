@@ -27,14 +27,14 @@ from 2028), the method picks the fit curve, and the curve sets the price cap. It
   py listing_finder.py find --year 2036 --method flip           # flips (your plan flips 2031-2050)
   py listing_finder.py find --year 2033 --campus region         # near colleges across the region
   add --method student|sober|family|flip to judge houses another way, --show all to see houses that don't fit,
-  --repairs-pct 25 for a flip's repairs, and any search option below (--radius, --max-price, --lookup ...)
+  --repairs-pct 25 for a flip's repairs, and any search option below (--radius, --max-price, --built-after 1990, --lookup ...)
 
 A home for yourself (no plan, no curve): your own filters near any place, 1 point a search.
   py listing_finder.py search --max-price 450000 --min-beds 3 --max-beds 4          # near Owings Mills, MD
-  py listing_finder.py search --near "Towson, MD" --radius 3 --max-price 400000 --min-baths 2
+  py listing_finder.py search --near "Towson, MD" --radius 3 --max-price 400000 --min-baths 2 --built-after 1990
   py listing_finder.py search --from-cache cache\\rentcast_owings_mills_2027-01-15_ab12cd.json --sort price   # free
   Each house gets its monthly cost (--down 5 by default, --fha, --down 100 for cash), and a resale rating against
-  similar homes nearby (same type, +/-1 bedroom, similar size): GOOD = priced 5-30% under them, FAIR = within 5%,
+  similar homes nearby (same type, +/-1 bedroom, similar size and age): GOOD = priced 5-30% under them, FAIR = within 5%,
   WEAK = 5%+ over, CHECK = 30%+ under (likely needs work). The resale numbers use your plan's 3% a year price
   growth, its mortgage rate and the flips' 8% selling costs. Sort with --sort resale|price|newest|size|distance.
   Files: homes_<place>_<date>.csv and .txt (separate from found_*, so assign_house.py never picks them up).
@@ -872,9 +872,17 @@ def prepare(listings, campus, args):
         if L["distance"] is not None and L["distance"] > args.radius:
             drop("too far")
             continue
+        after = getattr(args, "built_after", None)
+        if after and not L.get("year_built"):
+            drop("no year built listed")
+            continue
+        if after and L["year_built"] < after:
+            drop(f"built before {after}")
+            continue
         seen.add(k)
         kept.append(L)
     save_json(data_path("geocode_cache.json"), cache)
+    args.dropped = dropped
     if dropped and not getattr(args, "quiet_filters", False):
         print("Filtered out: " + ", ".join(f"{v} {k}" for k, v in sorted(dropped.items(), key=lambda x: -x[1])))
     return kept
@@ -1432,6 +1440,7 @@ def write_outputs(listings, campus, args, cfg):
     rates = (cfg.get("rates") if isinstance(cfg.get("rates"), str) else "custom") if cfg else "-"
     header = [f"# Houses within {args.radius:g} miles of {campus['name']}, {stamp()}",
               f"# Filters: {args.min_beds}+ beds" + (f", up to {money0(args.max_price)}" if args.max_price else "")
+              + (f", built {args.built_after} or later" if getattr(args, "built_after", None) else "")
               + f", types {args.types}; rate scenario {rates}",
               "# Lines starting with # are notes; plan_model.py fittext reads the rest.", ""]
     blocks = [listing_text(L, campus, i + 1) for i, L in enumerate(listings)]
@@ -1519,6 +1528,7 @@ PLACES = {   # built in for search --near; any other place is looked up once on 
 HOME_TYPES = "Single Family,Townhouse"
 RESALE_ORDER = {"GOOD": 0, "FAIR": 1, "CHECK": 2, "WEAK": 3, "NO COMPS": 4}
 COMP_MILES, COMP_COUNT, COMP_NEED = 3.0, 8, 4     # similar homes: up to 8 nearest within 3 miles; 4 to rate a house
+COMP_AGE = 20       # ...built within 20 years of it when both years are known (newer homes ask more per sq ft)
 GAP_SHARE = 0.5     # the resale value starts halfway between the price and similar homes (condition explains some gap)
 DISTRESSED = ("Foreclosure", "Short Sale")
 
@@ -1555,30 +1565,40 @@ def home_terms(cfg, args):
 
 def home_comps(L, pool):
     """Median asking price per sq ft of the nearest similar homes: same type, +/-1 bedroom, 70-140% of the size,
-    within COMP_MILES. Foreclosures and short sales only count for other distressed sales."""
+    built within COMP_AGE years of it, within COMP_MILES. With too few of its age, homes of any age count (and the
+    result says so). Foreclosures and short sales only count for other distressed sales."""
     if not (L.get("sqft") and L["sqft"] > 300 and L.get("lat") is not None and L.get("lon") is not None):
         return None
     distressed = L.get("listing_type") in DISTRESSED
-    me, near = addr_key(L["address"]), []
-    for C in pool:
-        if addr_key(C["address"]) == me or not (C.get("sqft") and C["sqft"] > 300 and C.get("price")):
-            continue
-        if L.get("property_type") and C.get("property_type") != L["property_type"]:
-            continue
-        if L.get("beds") is not None and C.get("beds") is not None and abs(C["beds"] - L["beds"]) > 1:
-            continue
-        if not 0.7 <= C["sqft"] / L["sqft"] <= 1.4 or (not distressed and C.get("listing_type") in DISTRESSED):
-            continue
-        d = miles_between(L["lat"], L["lon"], C["lat"], C["lon"])
-        if d <= COMP_MILES:
-            near.append((d, C["price"] / C["sqft"]))
-    near.sort()
-    near = near[:COMP_COUNT]
+    me, built = addr_key(L["address"]), L.get("year_built")
+
+    def gather(same_age):
+        near = []
+        for C in pool:
+            if addr_key(C["address"]) == me or not (C.get("sqft") and C["sqft"] > 300 and C.get("price")):
+                continue
+            if L.get("property_type") and C.get("property_type") != L["property_type"]:
+                continue
+            if L.get("beds") is not None and C.get("beds") is not None and abs(C["beds"] - L["beds"]) > 1:
+                continue
+            if not 0.7 <= C["sqft"] / L["sqft"] <= 1.4 or (not distressed and C.get("listing_type") in DISTRESSED):
+                continue
+            if same_age and built and C.get("year_built") and abs(C["year_built"] - built) > COMP_AGE:
+                continue
+            d = miles_between(L["lat"], L["lon"], C["lat"], C["lon"])
+            if d <= COMP_MILES:
+                near.append((d, C["price"] / C["sqft"]))
+        near.sort()
+        return near[:COMP_COUNT]
+    near, any_age = gather(True), False
+    if len(near) < COMP_NEED and built:
+        near, any_age = gather(False), True
     if len(near) < COMP_NEED:
         return {"n": len(near)}
     v = sorted(x for _, x in near)
     mid = len(v) // 2
-    return {"n": len(v), "ppsf": v[mid] if len(v) % 2 else (v[mid - 1] + v[mid]) / 2, "miles": near[-1][0]}
+    return {"n": len(v), "ppsf": v[mid] if len(v) % 2 else (v[mid - 1] + v[mid]) / 2, "miles": near[-1][0],
+            "any_age": any_age}
 
 
 def home_score(L, cfg, t, pool, sell_in):
@@ -1625,6 +1645,9 @@ def home_score(L, cfg, t, pool, sell_in):
     elif c is not None and not c.get("ppsf"):
         flags.append(f"only {c['n']} similar home{'' if c['n'] == 1 else 's'} nearby in this search, too few to rate "
                      f"its resale")
+    elif c and c.get("any_age"):
+        flags.append(f"few similar homes nearby were built within {COMP_AGE} years of it, so it's compared with homes "
+                     f"of any age (newer homes usually ask more per sq ft)")
     lt = L.get("listing_type")
     if lt == "Foreclosure":
         flags.append("foreclosure: usually sold as-is, so get an inspection and price in repairs")
@@ -1784,10 +1807,12 @@ def write_homes(listings, place, args, cfg, t):
                         L.get("lat") or "", L.get("lon") or ""])
     header = [f"# Homes within {args.radius:g} miles of {place['name']}, {stamp()}",
               f"# Filters: {bed_range(args)}" + (f", from {money0(args.min_price)}" if args.min_price else "")
-              + (f", up to {money0(args.max_price)}" if args.max_price else "") + f", types {args.types}",
+              + (f", up to {money0(args.max_price)}" if args.max_price else "")
+              + (f", built {args.built_after} or later" if args.built_after else "") + f", types {args.types}",
               f"# Paying: {t['kind']}" + ("" if t["cash"] else f" at {t['rate']:.2%} ({t['rate_src']})")
               + f"; closing costs {cfg['closing_pct']:.0%}; insurance {cfg['ins_home_pct']:.2%} of the price a year",
-              f"# Resale: value starts halfway between the price and similar homes' asking price per sq ft, grows "
+              f"# Resale: similar homes are the same type, +/-1 bedroom, 70-140% of the size, built within {COMP_AGE} years of "
+              f"it and within {COMP_MILES:g} mi. Value starts halfway between the price and their asking price per sq ft, grows "
               f"{cfg['price_growth']:.0%} a year (your plan) and sells with {cfg['flip_sell_costs']:.0%} costs (your "
               f"plan's flips). Similar homes are asking prices, not sales: get sold comps from an agent before you offer.",
               ""]
@@ -1865,21 +1890,29 @@ def home_report(listings, place, args, cfg, t, pool_n, csv_path, txt_path):
     for L in listings:
         counts[L["home"]["grade"]] = counts.get(L["home"]["grade"], 0) + 1
     filt = bed_range(args) + (f", {args.min_baths:g}+ ba" if args.min_baths else "") + (
+        f", built {args.built_after} or later" if args.built_after else "") + (
         f", {money0(args.min_price)} to {money0(args.max_price)}" if args.min_price and args.max_price
         else f", up to {money0(args.max_price)}" if args.max_price else f", from {money0(args.min_price)}" if args.min_price
         else ", any price")
     print(f"\nPaying: {t['kind']}" + ("" if t["cash"] else f" at {t['rate']:.2%} ({t['rate_src']})")
           + f"; tax at the local rate; insurance {cfg['ins_home_pct']:.2%} of the price a year.")
-    print(f"Resale: compared with similar homes nearby (same type, +/-1 bedroom, 70-140% of the size, within "
-          f"{COMP_MILES:g} mi), growing {cfg['price_growth']:.0%} a year and selling with {cfg['flip_sell_costs']:.0%} costs, as your plan does. "
+    print(f"Resale: compared with similar homes nearby (same type, +/-1 bedroom, 70-140% of the size, built within "
+          f"{COMP_AGE} years of it, within {COMP_MILES:g} mi), growing {cfg['price_growth']:.0%} a year and selling with {cfg['flip_sell_costs']:.0%} costs, as your plan does. "
           f"GOOD = priced 5-30% under them, FAIR = within 5%, WEAK = 5%+ over, CHECK = 30%+ under (likely needs work).")
     words = {"GOOD": "good", "FAIR": "fair", "CHECK": "far under (check why)", "WEAK": "weak", "NO COMPS": "not rated"}
     print(f"\n{len(listings)} homes within {args.radius:g} mi of {place['name']} ({filt}, "
           f"{args.types.replace(',', ', ')})." + (" Resale: " + ", ".join(
               f"{n} {words[g]}" for g, n in sorted(counts.items(), key=lambda x: RESALE_ORDER[x[0]])) + "."
               if listings else ""))
+    if args.built_after:
+        d = getattr(args, "dropped", {}) or {}
+        old, unknown = d.get(f"built before {args.built_after}", 0), d.get("no year built listed", 0)
+        if old or unknown:
+            print(f"Left out {old} built before {args.built_after}" + (f" and {unknown} with no year built listed" if unknown else "")
+                  + ".")
     if not listings:
-        print("Nothing matches. Try a bigger --radius, a higher --max-price, or fewer bedroom limits.")
+        print("Nothing matches. Try a bigger --radius, a higher --max-price, an earlier --built-after, or fewer "
+              "bedroom limits.")
     for i, L in enumerate(listings[:args.top]):
         h = L["home"]
         dist = "?" if L.get("distance") is None else f"{L['distance']:.1f} mi"
@@ -1910,6 +1943,7 @@ def add_search_args(p):
     p.add_argument("--max-beds", type=int, default=None)
     p.add_argument("--min-price", type=float, default=None)
     p.add_argument("--max-price", type=float, default=None, help="default: none")
+    p.add_argument("--built-after", type=int, metavar="YEAR", help="only houses built in YEAR or later")
     p.add_argument("--types", default="Single Family", help="comma list: Single Family,Townhouse,Condo,Multi-Family")
     p.add_argument("--rent", type=float, help="force one rent per room instead of the market estimate")
     p.add_argument("--year", type=int, help="score with this year's rates (default: the plan's first year)")
@@ -2049,6 +2083,7 @@ def main(argv=None):
     hs.add_argument("--min-beds", type=int, default=0)
     hs.add_argument("--max-beds", type=int)
     hs.add_argument("--min-baths", type=float)
+    hs.add_argument("--built-after", type=int, metavar="YEAR", help="only houses built in YEAR or later")
     hs.add_argument("--types", default=HOME_TYPES, help="comma list: Single Family,Townhouse,Condo,Multi-Family")
     hs.add_argument("--days-old", type=int, help="only listings at most this many days old")
     hs.add_argument("--down", type=float, help="down payment, percent of the price (default 5; 100 = cash)")

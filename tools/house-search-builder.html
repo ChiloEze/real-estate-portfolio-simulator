@@ -225,6 +225,10 @@ input[type=range]{width:100%;accent-color:var(--acc);min-height:44px}
       <label class="opt"><input type="checkbox" name="types" value="Condo"><span><b>Condo</b><small id="tS-co">FHA only in approved buildings</small></span></label>
     </div>
     <p class="warn" id="typeWarn" hidden>Pick at least one kind of home.</p>
+    <div class="row"><label for="builtAfter">Built in this year or later (optional)</label>
+      <input type="number" id="builtAfter" name="builtAfter" min="1800" max="2100" step="1" inputmode="numeric" placeholder="any year">
+      <div class="pre" id="builtPre"><button type="button" data-built="">Any year</button><button type="button" data-built="1978">1978</button><button type="button" data-built="1990">1990</button><button type="button" data-built="2000">2000</button><button type="button" data-built="2010">2010</button></div>
+      <small class="hint" style="margin:0">Homes built before 1978 may have lead paint. With a year set, houses that don't list one are left out.</small></div>
   </fieldset>
 
   <fieldset data-step="age" data-t="Listing age">
@@ -331,9 +335,9 @@ const D = {mode:'umd', closerOf:'umd', year:2027, method:'', repairs:20, states:
   rates:'falling', rent:'', showAll:false, maxCalls:'', yes:false, used:'', resetDay:'', keySet:false, assign:true,
   number:'', offer:'', near:'Owings Mills, MD', radH:5, h_maxPrice:'', h_minPrice:'', h_minBeds:'', h_maxBeds:'',
   minBaths:'', h_types:['Single Family', 'Townhouse'], h_daysOld:'', down:'5', rate:'', sellIn:'5', sort:'resale',
-  h_top:15};
+  h_top:15, builtAfter:'', h_builtAfter:''};
 // a home search keeps its own price, bedrooms, types, listing age and count, so it never changes the plan searches
-const HK = ['maxPrice', 'minPrice', 'minBeds', 'maxBeds', 'types', 'daysOld', 'top'];
+const HK = ['maxPrice', 'minPrice', 'minBeds', 'maxBeds', 'types', 'daysOld', 'top', 'builtAfter'];
 const HOME_TYPES = 'Single Family,Townhouse';
 const HOME_PRESETS = [250000, 300000, 350000, 400000, 450000, 500000];
 const ML = {student:'rooms to students', sober:'a sober living home', family:'the whole house to a family', flip:'a flip'};
@@ -438,6 +442,7 @@ const clean = t => String(t).replace(/["`$]/g, '').replace(/\s*,\s*/g, ',').repl
 const quote = t => /[\s,;&()'|]/.test(t) ? `"${t}"` : t;
 const num = v => { const n = Number(String(v).replace(/[^\d.]/g, '')); return Number.isFinite(n) && n > 0 ? n : null; };
 const mi = v => String(Number(v));
+const yr = v => { const n = num(v); return n && n >= 1800 && n <= 2100 ? Math.round(n) : null; };
 
 function curveLine(m) {
   if (m === 'flip') return `Offer up to ${Math.round(P.flip.target * 100)}% of the resale price, minus repairs.`;
@@ -458,6 +463,7 @@ function filters(cache) {
   if (s.maxBeds) a.push('--max-beds', s.maxBeds);
   const t = (s.types.length ? s.types : ['Single Family']).join(',');
   if (t !== 'Single Family') a.push('--types', quote(t));
+  if (yr(s.builtAfter)) a.push('--built-after', yr(s.builtAfter));
   if (!cache && s.daysOld) a.push('--days-old', s.daysOld);
   return a;
 }
@@ -522,6 +528,7 @@ function homeArgs(cache) {
   if (s.h_minBeds) a.push('--min-beds', s.h_minBeds);
   if (s.h_maxBeds) a.push('--max-beds', s.h_maxBeds);
   if (num(s.minBaths)) a.push('--min-baths', num(s.minBaths));
+  if (yr(s.h_builtAfter)) a.push('--built-after', yr(s.h_builtAfter));
   if (homeTypes() !== HOME_TYPES) a.push('--types', quote(homeTypes()));
   if (!cache && s.h_daysOld) a.push('--days-old', s.h_daysOld);
   if (s.down === 'fha') a.push('--fha');
@@ -538,7 +545,8 @@ function homeFilters() {
     : lo ? `${lo}+ bedrooms` : 'any bedrooms';
   const mx = num(s.h_maxPrice), mn = num(s.h_minPrice);
   const price = mx && mn ? `${money(mn)} to ${money(mx)}` : mx ? `up to ${money(mx)}` : mn ? `from ${money(mn)}` : 'any price';
-  return `${beds}, ${price}, within ${mi(s.radH)} miles`;
+  const built = yr(s.h_builtAfter) ? `, built ${yr(s.h_builtAfter)} or later` : '';
+  return `${beds}${built}, ${price}, within ${mi(s.radH)} miles`;
 }
 const LATEST = { umd: '(Get-ChildItem cache\\rentcast_umd_* | Sort-Object LastWriteTime | Select-Object -Last 1).FullName',
                  region: '(Get-ChildItem cache\\region_* | Sort-Object LastWriteTime | Select-Object -Last 1).FullName' };
@@ -703,6 +711,8 @@ function render() {
   $('pricePre').innerHTML = (H ? HOME_PRESETS : PRESETS[m]).map(v => `<button type="button" data-p="${v}" aria-pressed="${Number(s[key('maxPrice')]) === v && (H || s.priceMode === 'own')}">${money(v)}</button>`).join('');
   $('bedsHint').textContent = H ? 'Leave both on Any to see every size.' : bedsHint();
   $('bathsRow').hidden = !H;
+  for (const bb of document.querySelectorAll('#builtPre button'))
+    bb.setAttribute('aria-pressed', String(String(yr(s[key('builtAfter')]) || '') === bb.dataset.built));
   $('tS-sf').textContent = H ? 'A detached house' : 'The plan\'s default';
   $('tS-th').textContent = H ? 'Attached; often an HOA' : 'Check HOA rental rules';
   $('tS-co').textContent = H ? 'Usually an HOA; FHA only in approved buildings' : 'FHA only in approved buildings';
@@ -753,6 +763,8 @@ document.addEventListener('click', e => {
   if (seg) { const g = seg.closest('.seg'); s[key(g.dataset.name)] = seg.dataset.v; save(); toForm(); render(); return; }
   const p = e.target.closest('#pricePre button');
   if (p) { s[key('maxPrice')] = Number(p.dataset.p); if (!home()) s.priceMode = 'own'; save(); toForm(); render(); return; }
+  const bp = e.target.closest('#builtPre button');
+  if (bp) { s[key('builtAfter')] = bp.dataset.built; save(); toForm(); render(); return; }
   const nb = e.target.closest('#nearPre button');
   if (nb) { s.near = nb.dataset.near; save(); toForm(); render(); return; }
   const yb = e.target.closest('button[data-yr]');
